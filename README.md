@@ -80,16 +80,17 @@ The round button in the corner:
 ## What it understands
 
 - **Simple steps at once.** "Open the calculator", "open YouTube", "search up cats on YouTube", "put it on the left half" and "scroll down" run on this computer, in milliseconds, also while Claude works on something else.
+- **Everyday requests, too.** Sound, microphone, music, brightness, dark mode, screenshots, tabs, zoom, "close this window", timers and reminders, the time in a city, sums, units, spelling, and "type ..." into a text field. On Windows, volume, next and previous song, lock, windows and answers are local, but this is new and not yet tested there; the other system settings go to Claude.
 - **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
 - **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
 - **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
 - **Reflexes.** "Close every pop-up with Later" becomes a local rule that reacts in about 0.1 s.
-- **Memory.** A finished request runs from memory the next time, and Claude only checks the result.
+- **Memory.** A finished request runs from memory the next time, and Claude only checks the result. It also knows the request with other words in it: after "search for cats in Spotify" it can do "look for the Beatles in Spotify".
 - **Your rules.** Text in `~/.config/skyclaude/skyclaude.md` goes into every request, for example "Use Thunderbird for email".
 
 ## Safety and privacy
 
-**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A second, fast model (Haiku) looks at each step that could matter. It asks you, in plain words, only if a step would:
+**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. A second, fast model (Haiku) looks at each other step that could matter. It asks you, in plain words, only if a step would:
 
 - pay, buy or agree to a contract (always)
 - give away passwords, keys or private data
@@ -157,7 +158,8 @@ flowchart LR
 - On Linux, KDE Plasma 6 on Wayland only. macOS is not supported. One screen at a time (on Windows the main one; `display` in the config chooses another).
 - On Windows, SkyClaude cannot use a window that runs as administrator. Windows does not allow it.
 - Claude sees single pictures, about one each 0.7 s. Only the local rules react at video speed.
-- The quick local steps know English only.
+- The quick local steps know English only. About a quarter of typical requests run locally (18 of 80 in a test with requests that the rules had not seen); the rest needs Claude.
+- Claude needs 0.6 s or more for its first word. No setting makes that shorter.
 - Each request uses your Claude plan. An open microphone uses more of it than typed requests.
 - On Linux, `type` expects a US-style keyboard layout; other characters go through the clipboard. On Windows, text for newer apps such as Notepad goes through the clipboard. In both cases the old content comes back.
 

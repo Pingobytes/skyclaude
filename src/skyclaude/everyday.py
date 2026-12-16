@@ -25,6 +25,7 @@ SOUND = r"(?:volume|sound|audio|music|speakers?)"
 SCREEN = r"(?:(?:screen|display|monitor)(?:'s)? )?brightness|(?:screen|display|monitor)"
 MUSIC = r"(?:music|song|track|video|movie|film|playback|podcast|media|player|audio|it|that|this|episode|show|youtube|spotify)"
 SPAN = rf"(?:the last )?(?P<S>(?:(?:{NUMBER_WORD}|\d+|a|an|few)[ -]?)+ ?(?:seconds?|minutes?|hours?))"
+N = rf"(?P<n>\d+|(?:(?:{NUMBER_WORD})[ -]?)+)(?: ?%| ?percent)?"
 WIN = r"(?:windows?|apps?|programs?)"
 
 RULES: list[tuple[str, str]] = [
@@ -34,7 +35,7 @@ RULES: list[tuple[str, str]] = [
     (rf"(?:turn|bring) (?:down {THE}(?:volume|sound|audio|music|speakers?|it)|{THE}(?:volume|sound|audio|music|speakers?|it) down)|"
      rf"(?:decrease|lower|reduce) {THE}(?:volume|sound)|quieter|softer|(?:make (?:it|this|that|the music|the sound) )(?:quieter|softer|less loud)|volume down|"
      rf"(?:it'?s |that'?s )?(?:way )?too loud", "system volume down"),
-    (rf"(?:(?:set|turn|put|bring|change) )?{THE}(?:volume|sound)(?: up| down)?(?: to| at)? (?P<n>\d+)(?: ?%| percent)?", "system volume {n}"),
+    (rf"(?:(?:set|turn|put|bring|change|increase|raise|lower|reduce|decrease) )?{THE}(?:volume|sound)(?:(?: up| down)? (?:to|at))? {N}", "system volume {n}"),
     (rf"(?:(?:set|turn|put|change) )?{THE}(?:volume|sound)(?: up)? (?:to |at )?(?:the )?(?:max(?:imum)?|full|all the way up)", "system volume 100"),
     (rf"mute(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch|shut) (?:off {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) off)", "system sound off"),
     (rf"unmute(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch) (?:(?:back )?on {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) (?:back )?on)", "system sound on"),
@@ -52,7 +53,7 @@ RULES: list[tuple[str, str]] = [
     # screen
     (rf"(?:turn up|increase|raise) {THE}(?:{SCREEN})|turn {THE}(?:{SCREEN}) up|brighter|make {THE}(?:screen|display|monitor|it) (?:a (?:little |bit |little bit )?)?brighter|(?:it'?s |the screen is |the screen'?s )?too dark(?: in here)?", "system brightness up"),
     (rf"(?:turn down|decrease|lower|reduce|dim) {THE}(?:{SCREEN})|turn {THE}(?:{SCREEN}) down|dimmer|make {THE}(?:screen|display|monitor|it) (?:a (?:little |bit |little bit )?)?(?:dimmer|darker|less bright)|(?:it'?s |the screen is |the screen'?s )?too bright", "system brightness down"),
-    (rf"(?:(?:set|turn|put|change) )?{THE}(?:{SCREEN})(?: up| down)?(?: to| at)? (?P<n>\d+)(?: ?%| percent)?", "system brightness {n}"),
+    (rf"(?:(?:set|turn|put|change|increase|raise|lower|reduce|decrease|dim) )?{THE}(?:{SCREEN})(?:(?: up| down)? (?:to|at))? {N}", "system brightness {n}"),
     (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate |make (?:it|everything) )?(?:the )?dark(?: (?:mode|theme))(?: on)?|turn (?:the )?dark mode on", "system theme dark"),
     (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate )?(?:the )?light (?:mode|theme)(?: on)?|(?:turn|switch) (?:off (?:the )?dark (?:mode|theme)|(?:the )?dark (?:mode|theme) off)|disable dark mode", "system theme light"),
     (r"(?:(?:turn|switch) on |enable |activate )(?:the )?(?:night (?:light|mode|color)|blue light filter)|turn (?:the )?night (?:light|mode|color) on", "system nightlight on"),
@@ -67,8 +68,8 @@ RULES: list[tuple[str, str]] = [
     (r"(?:go to |switch to |show )?(?:the )?next tab|(?:change|switch) tabs?", "press ctrl+tab"),
     (r"(?:go (?:back )?to |switch (?:back )?to |show )?(?:the )?(?:previous|last) tab|go back a tab", "press ctrl+shift+tab"),
     (rf"(?:refresh|reload)(?: {THE}(?:page|tab|site|website|browser|it))?", "press f5"),
-    (rf"zoom in(?: on (?:this|it|that|the page))?|make {THE}(?:text|page|letters|font|writing|words) (?:on (?:this|the) page )?(?:bigger|larger)", "press ctrl+="),
-    (rf"zoom out(?: on (?:this|it|that|the page))?|make {THE}(?:text|page|letters|font|writing|words) (?:on (?:this|the) page )?smaller", "press ctrl+-"),
+    (rf"zoom in(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|writing|words) (?:on (?:this|the) page )?(?:bigger|larger)", "press ctrl+="),
+    (rf"zoom out(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|writing|words) (?:on (?:this|the) page )?smaller", "press ctrl+-"),
     (r"(?:reset|normal) zoom|zoom (?:back )?to (?:normal|100(?: percent|%)?)", "press ctrl+0"),
     (rf"go (?:back )?to {THE}(?:(?:previous|last) page|page (?:i was (?:just )?on|before))|(?:go )?back (?:a|one) page|previous page", "press alt+left"),
     (r"(?:go |scroll )?(?:all the way )?(?:back )?(?:up )?to the top(?: of (?:the|this) page)?", "press ctrl+home"),
@@ -102,6 +103,22 @@ REMIND = [
 ]
 UNITS = {"second": 1, "minute": 60, "hour": 3600, "sec": 1, "min": 60}
 SUM = re.compile(r"(?:what(?:'s| is| are)|how much is|calculate|compute|work out)\s+(.+)", re.I)
+MEANING = re.compile(r"(?:what does (?:the word )?(?P<a>[a-z'-]+) mean|(?:define|what(?:'s| is) the meaning of|what is the definition of)(?: the word)? (?P<b>[a-z'-]+))", re.I)
+SPELL = re.compile(r"(?:how (?:do (?:you|i)|is|to) )?(?:spell|spelled)(?: the word)? (?P<w>[a-z]{3,})|how is (?P<x>[a-z]{3,}) spelled", re.I)
+THINGS = re.compile(r"(?:this|that|it|these|those|the|my|your|something|everything|word|life|love|he|she|they)", re.I)
+# one unit: factor to metre, kilogram, litre or square metre
+MEASURES = [
+    {"kilomet(?:er|re)s?|km": 1000, "met(?:er|re)s?": 1, "centimet(?:er|re)s?|cm": .01, "millimet(?:er|re)s?|mm": .001, "miles?": 1609.344, "yards?": .9144, "feet|foot|ft": .3048, "inch(?:es)?": .0254},
+    {"kilograms?|kilos?|kg": 1, "grams?": .001, "pounds?|lbs?": .45359237, "ounces?|oz": .028349523125},
+    {"lit(?:er|re)s?": 1, "millilit(?:er|re)s?|ml": .001},
+    {"gigabytes?|gb": 1e9, "megabytes?|mb": 1e6, "terabytes?|tb": 1e12},
+]
+CONVERT = re.compile(r"(?:convert|what(?:'s| is| are)|how much (?:is|are))\s+(?P<n>.+?)\s+(?P<a>(?:degrees )?[a-z]+)\s+(?:to|in|into)\s+(?P<b>(?:degrees )?[a-z]+)|"
+                     r"how many\s+(?P<b2>[a-z]+)\s+(?:are|is)(?: in)?\s+(?P<n2>.+?)\s+(?P<a2>[a-z]+)", re.I)
+# Words to write as they are. "Type my address" or "type hello and send it" is work for Claude.
+DICTATE = re.compile(r"type\s+(?P<q>[\"“']?)(?P<t>(?!(?:my|the|a|an|this|that|it|in|out|up|something|what|whatever|down|some|your|his|her)\b).{2,400}?)[\"”']?", re.I | re.S)
+DO_MORE = re.compile(r"\b(?:and|then)\s+(?:then\s+)?(?:press|hit|send|click|save|open|search|go|submit|close|post|delete|select|copy|paste|make|print|type)\b|"
+                     r"\b(?:in|into|to|on|at)\s+(?:the|my|this|that|a|here|there|discord|word|google|slack|whatsapp|notepad|search)\b|\benter\b|[\"\n\\]", re.I)
 SEARCH_THERE = re.compile(r"(?:search|look)(?: for| up)?\s+(?P<q>.+)", re.I)
 # "Close Chrome, it's frozen": the second part asks for nothing.
 REMARK = re.compile(r"^(?:the|i|it|he|she|they|we|you|my|so|because|cause|since|that|this|there)\b.*(?:\b(?:is|are|am|was|were|will|can|can't|cannot|won't|"
@@ -266,6 +283,46 @@ def question(s: str) -> Command | None:
     return say(f"{answer}") if answer is not None else None
 
 
+def convert(s: str) -> Command | None:
+    m = CONVERT.fullmatch(s)
+    if not m:
+        return None
+    n, a, b = number(m["n"] or m["n2"]), (m["a"] or m["a2"]).lower(), (m["b"] or m["b2"]).lower()
+    if n is None:
+        return None
+    heat = [w.removeprefix("degrees ") for w in (a, b)]
+    if heat == ["celsius", "fahrenheit"]:
+        return say(f"{n:g} °C is {n * 9 / 5 + 32:.4g} °F.")
+    if heat == ["fahrenheit", "celsius"]:
+        return say(f"{n:g} °F is {(n - 32) * 5 / 9:.4g} °C.")
+    for group in MEASURES:
+        have, want = (next((f for names, f in group.items() if re.fullmatch(names, u)), None) for u in (a, b))
+        if have and want:
+            return say(f"{n:g} {a} is {n * have / want:,.6g} {b}.")
+    return None
+
+
+def words(s: str) -> Command | None:
+    """What a word means, how it is spelled."""
+    if m := SPELL.fullmatch(s):
+        word = m["w"] or m["x"]
+        return None if THINGS.fullmatch(word) else say(f"{word.lower()}: {' '.join(word.upper())}")
+    if (m := MEANING.fullmatch(s)) and not THINGS.fullmatch(m["a"] or m["b"]):
+        from .desktop import apps as _apps
+
+        target = _apps.search("google", f"define {m['a'] or m['b']}")
+        return Command("open", {"target": target, "text": target}, f'open "{target}"')
+    return None
+
+
+def dictate(request: str) -> Command | None:
+    """"type dear Margaret, thank you": the whole request, never a part of one."""
+    m = DICTATE.fullmatch(request.strip())
+    if not m or DO_MORE.search(m["t"]):
+        return None
+    return Command("type", {"text": m["t"]}, f'type "{m["t"]}"')
+
+
 def sum_to_type(s: str) -> str | None:
     """"calculate 12 times 34" -> "12*34=" for a calculator that was just opened"""
     m = SUM.fullmatch(s.strip(" .!,"))
@@ -309,6 +366,11 @@ def match(s: str, apps) -> Command | None:
                 continue
             got = {k: v for k, v in m.groupdict().items() if not re.fullmatch(r"s\d", k)}
             span = next((v for k, v in m.groupdict().items() if v and k not in got), "")
+            if got.get("n"):
+                n = number(got["n"])
+                if not isinstance(n, int) or n > 100:
+                    return None
+                got["n"] = str(n)
             got["s"] = str(duration(span.replace("few", "10")) or "") if span else ""
             cmd = parse_line(line.format(**got).strip())
             return cmd if isinstance(cmd, Command) else None
@@ -327,7 +389,7 @@ def match(s: str, apps) -> Command | None:
         when = re.search(r"\b(tomorrow|tonight|this (?:morning|afternoon|evening|weekend|week)|next week|on \w+day|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", s, re.I)
         target = _apps.search("google", " ".join(["weather", *([when[1]] if when else []), *([place[1]] if place else [])]))
         return Command("open", {"target": target, "text": target}, f'open "{target}"')
-    return reminder(s) or question(full.strip())
+    return reminder(s) or words(s) or convert(s) or question(full.strip())
 
 
 def is_remark(text: str) -> bool:

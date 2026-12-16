@@ -43,6 +43,7 @@ class Names:
         self.window = ""
         self.t = 0.0
         self.ms = 0
+        self.focus = ""  # "text": a text field of that window has the keyboard
         self.place = ""  # program and title of that window
 
     def start(self, timeout: float = 3.0) -> "Names":
@@ -73,6 +74,7 @@ class Names:
                 self.items, self.window = [], ""
                 return []
             self._n += 1
+            self.focus = ""
             began = time.monotonic()
             try:
                 self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}}).encode() + b"\n")
@@ -84,6 +86,7 @@ class Names:
             if msg is None or after is None or any(after[k] != win[k] for k in ("id", "client")):
                 return []  # the window moved or changed while we read it
             self.items = [Item(*i[:6], window=win["id"], state=i[6] if len(i) > 6 else "") for i in msg["items"]]
+            self.focus = msg.get("focus", "")
             self.window, self.t, self.ms, self.place = win["id"], began, msg.get("ms", 0), f"{win.get('app', '')} {win['title']}"
             return self.items
 

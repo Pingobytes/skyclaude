@@ -62,6 +62,9 @@ if IS_LINUX or IS_WINDOWS:  # key names as in act/keys.py: cmd = Meta, option = 
         {"control", "l"}, {"control", "t"}, {"control", "f"}, {"control", "c"}, {"control", "a"}, {"control", "z"},
         {"option", "space"}, {"option", "tab"}, {"control", "shift", "t"}, {"control", "="}, {"control", "-"},
         {"shift", "tab"}, {"option", "shift", "tab"}, {"control", "tab"}, {"option", "left"}, {"option", "right"},
+        {"control", "n"}, {"control", "k"}, {"control", "y"}, {"control", "shift", "z"}, {"control", "shift", "tab"}, {"control", "0"},
+        {"control", "b"}, {"control", "i"}, {"control", "u"}, {"control", "home"}, {"control", "end"}, {"control", "left"}, {"control", "right"},
+        {"control", "pageup"}, {"control", "pagedown"}, {"shift", "home"}, {"shift", "end"}, {"f11"},
     ]
 CHECK_VERBS = {"click", "double", "drag", "type", "press"}
 

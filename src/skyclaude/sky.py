@@ -822,8 +822,13 @@ class Session:
             await judge.warm(SERIOUS_PROMPT)
 
     # --------------------------------------------------------------- requests
+    async def in_text_field(self) -> bool:
+        return False
+
     async def instant(self, step: Instant, asked: float) -> str | None:
         """Run one local step. Returns its line for the planner, or None if Claude must do it."""
+        if step.field and not await self.in_text_field():
+            return None
         verdict = Verdict("allow") if step.plain else await self.gate.check(step.command, self.ring.newest())
         if verdict.action == "deny":
             return f"{step.command.raw} (denied)"

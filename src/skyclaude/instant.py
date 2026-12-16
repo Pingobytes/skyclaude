@@ -70,6 +70,7 @@ class Instant:
     clause: str
     command: Command
     plain: bool = False  # a fixed, harmless step from everyday.py: no safety check
+    field: bool = False  # only if a text field has the keyboard
 
 
 def clean(text: str) -> str:
@@ -183,6 +184,8 @@ class InstantLane:
         rest = text.strip()
         if not partial and (whole := everyday.match(clean(rest), self.apps)) is not None:  # "what is 5 and 3", "remind me to eat and drink at 4"
             return [Instant(clean(rest), whole, whole.verb != "press" or len(whole.args["keys"]) > 1)], ""
+        if not partial and (text_ := everyday.dictate(re.sub(r"^(?:please|can you|could you|now|just)\s+", "", rest, flags=re.I))) is not None:
+            return [Instant(rest, text_, True, field=True)], ""
         while rest:
             m = SPLIT.search(rest)
             if m is None and partial:

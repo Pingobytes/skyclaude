@@ -47,6 +47,13 @@ def lines(text):
     ("close this window", "window close"),
     ("set a timer for twenty five minutes so I can focus", 'system remind 1500 "The time is up."'),
     ("remind me to eat and drink in an hour and a half", 'system remind 5400 "eat and drink"'),
+    ("turn the volume down to thirty percent", "system volume 30"),
+    ("increase the screen brightness to eighty percent", "system brightness 80"),
+    ("convert fifty four kilometers to miles", 'say "54 kilometers is 33.554 miles."'),
+    ("what is 20 degrees celsius in fahrenheit", 'say "20 °C is 68 °F."'),
+    ("how do you spell necessary", 'say "necessary: N E C E S S A R Y"'),
+    ("what does ubiquitous mean", 'open "https://www.google.com/search?q=define+ubiquitous"'),
+    ("Type thank you for your patience, I'll get back to you", 'type "thank you for your patience, I\'ll get back to you"'),
     ("what is 5 and 3 plus 2", None),
     ("what's 77 times 29", 'say "2,233"'),
     ("what is 15 percent of 80", 'say "12"'),
@@ -61,7 +68,20 @@ def test_time_in_a_city():
         assert len(steps) == 1 and "in Tokyo" in steps[0] and not rest
 
 
-NOT_LOCAL = """go ahead
+NOT_LOCAL = """type my address
+type hello and press enter
+type "be right back" in the Discord chat
+type the number from the email
+turn the volume up 10
+turn the volume up by ten percent
+set the volume to two hundred
+what does this mean
+what does that word mean
+define this
+convert fifty euros to dollars
+convert this pdf to word
+convert the file to mp3
+go ahead
 next
 close the deal with Mark
 close all tabs
@@ -153,3 +173,19 @@ def test_the_new_lines_are_checked():
         assert parse_line(good).verb in {"system", "choose", "window"}
     for bad in ("system shutdown now", "system volume loud", "choose 10 10"):
         assert not hasattr(parse_line(bad), "verb"), bad
+
+
+def test_dictation_needs_a_text_field():
+    import asyncio
+    from types import SimpleNamespace
+
+    from skyclaude.sky_live import LiveSession
+
+    step = LANE.split("type dear Margaret, thank you")[0][0]
+    assert step.field
+    s = LiveSession.__new__(LiveSession)
+    for focus, want in (("text", True), ("push button", False), ("", False)):
+        s.brain = SimpleNamespace(names=SimpleNamespace(read=lambda: [], focus=focus))
+        assert asyncio.run(s.in_text_field()) is want
+    s.brain = SimpleNamespace(names=SimpleNamespace(read=lambda: [], focus=""))
+    assert asyncio.run(s.instant(step, 0.0)) is None  # Claude does it

@@ -2,7 +2,7 @@
 system Python (python3-gi, gir1.2-atspi-2.0).
 
 stdin, JSON lines: {"n": id, "pid": P, "title": "...", "client": [x, y, w, h], "buffer": [x, y, w, h]}.
-stdout: {"ready": 1}, {"n": id, "items": [[role, name, x, y, w, h, state], ...], "ms": M}; desktop coordinates.
+stdout: {"ready": 1}, {"n": id, "items": [[role, name, x, y, w, h, state], ...], "focus": "text", "ms": M}; desktop coordinates.
 state: "on" or "off" for a check box and the like. A text field can have an empty name.
 
 Applications know only the place inside their own window. KWin knows where the
@@ -39,12 +39,18 @@ def status(value=None):
     bus.call_sync(*args, "Set", GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", value))), None, 0, 1000, None)
 
 
+focus = [""]  # "text" if a text field has the keyboard, else the role of what has it
+
+
 def walk(node, out, end, depth=0):
     if depth > MAX_DEPTH or len(out) >= MAX_ITEMS or time.monotonic() > end:
         return
     try:
-        if depth and not node.get_state_set().contains(Atspi.StateType.SHOWING):
+        states = node.get_state_set()
+        if depth and not states.contains(Atspi.StateType.SHOWING):
             return
+        if states.contains(Atspi.StateType.FOCUSED) and focus[0] != "text":  # Kate also reports a menu button
+            focus[0] = "text" if states.contains(Atspi.StateType.EDITABLE) or node.get_role_name() == "terminal" else node.get_role_name()
         role, name = node.get_role_name(), (node.get_name() or "").strip()
         if role in {"entry", "combo box"} and not name:
             name = (node.get_attributes() or {}).get("placeholder-text", "") or (node.get_description() or "")
@@ -94,6 +100,7 @@ awake = set()  # programs that were asked before
 def read(msg):
     began = time.monotonic()
     out, found = [], top(msg)
+    focus[0] = ""
     if found is not None:
         node, dx, dy = found
         walk(node, out, began + LIMIT_S)
@@ -104,7 +111,7 @@ def read(msg):
         x0, y0, w0, h0 = msg["client"]
         out = [[r, n, x + dx, y + dy, w, h, s] for r, n, x, y, w, h, s in out
                if x0 <= x + dx + w / 2 < x0 + w0 and y0 <= y + dy + h / 2 < y0 + h0]
-    return {"n": msg["n"], "items": out, "ms": round((time.monotonic() - began) * 1000)}
+    return {"n": msg["n"], "items": out, "focus": focus[0], "ms": round((time.monotonic() - began) * 1000)}
 
 
 def main():

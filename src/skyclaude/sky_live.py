@@ -814,6 +814,13 @@ class LiveSession(Session):
 
     names = None
 
+    async def in_text_field(self) -> bool:
+        names = self.brain.names if self.brain else None
+        if names is None:
+            return False
+        await asyncio.to_thread(names.read)
+        return getattr(names, "focus", "") == "text"
+
     def _start_names(self):
         try:
             names = part("names").Names().start(20.0 if IS_WINDOWS else 3.0)
