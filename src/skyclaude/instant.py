@@ -15,6 +15,9 @@ from .desktop import apps as _apps
 
 SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*[,;]\s+|(?<=[a-z0-9])\.\s+", re.I)
 POLITE = re.compile(r"^(?:(?:oh|ah|hey|hi|um+|uh+|so|well|and|also|then|alright|all right|please|can you|could you|would you|just|now|okay|ok|i want you to|i need you to|i'd like you to|go ahead and)\b[,\s]*)+|[\s,]*\b(?:please|for me|real quick|quickly|now|again please)\b[.!?]*$|[.!?,\s]+$", re.I)
+# "Close it when the download is done", "mute it, but not Spotify": the rest changes the first part.
+CONDITION = re.compile(r"^(?:but|except|only|unless|until|till|when|whenever|if|once|while|as soon as|before|after(?! that\b)|"
+                       r"in (?:a|an|half|about|\d+|[a-z]+) (?:few )?(?:seconds?|minutes?|hours?)|at \d)\b", re.I)
 NEW = re.compile(r"^(?:(?:a|an|another|the)\s+)?(?:(?:brand )?new|another|fresh)\s+|\s+window$", re.I)
 OPEN = re.compile(r"^(?:open|launch|start|run|go to|show|bring up|pull up|fire up)(?: up)?(?: me)?\s+(.+)$", re.I)
 FIXED = {
@@ -180,6 +183,10 @@ class InstantLane:
         partial: the speaker may go on, so the last clause is never taken
         ("open chrome" could become "open chrome settings").
         """
+        steps, rest = self._split(text, size, partial)
+        return ([], text) if steps and CONDITION.match(rest) else (steps, rest)
+
+    def _split(self, text: str, size: tuple[int, int], partial: bool) -> tuple[list[Instant], str]:
         steps: list[Instant] = []
         rest = text.strip()
         if not partial and (whole := everyday.match(clean(rest), self.apps)) is not None:  # "what is 5 and 3", "remind me to eat and drink at 4"

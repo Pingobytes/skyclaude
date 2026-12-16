@@ -37,7 +37,7 @@ RULES: list[tuple[str, str]] = [
      rf"(?:it'?s |that'?s )?(?:way )?too loud", "system volume down"),
     (rf"(?:(?:set|turn|put|bring|change|increase|raise|lower|reduce|decrease) )?{THE}(?:volume|sound)(?:(?: up| down)? (?:to|at))? {N}", "system volume {n}"),
     (rf"(?:(?:set|turn|put|change) )?{THE}(?:volume|sound)(?: up)? (?:to |at )?(?:the )?(?:max(?:imum)?|full|all the way up)", "system volume 100"),
-    (rf"mute(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch|shut) (?:off {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) off)", "system sound off"),
+    (rf"muted?(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch|shut) (?:off {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) off)", "system sound off"),
     (rf"unmute(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch) (?:(?:back )?on {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) (?:back )?on)", "system sound on"),
     (rf"(?:mute|turn off|switch off) {THE}(?:mic|microphone)|turn {THE}(?:mic|microphone) off", "system microphone off"),
     (rf"(?:unmute|turn on|switch on) {THE}(?:mic|microphone)|turn {THE}(?:mic|microphone) (?:back )?on", "system microphone on"),

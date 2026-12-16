@@ -950,9 +950,14 @@ class Listener:
     """Voice. Instant steps run while you still talk, and Claude starts to
     plan in the first short pause; its commands wait until you are done."""
 
-    PARTIAL_S = 0.25
+    PARTIAL_S = 0.2
     detector = None  # audio/speech.py; without it, loudness decides
-    PAUSE_MS = 180
+    LISTEN_MS = 64  # so much silence, and the words are recognized
+    PAUSE_MS = 128  # so much silence, and the words count
+    QUICK = re.compile(r"system (?:volume|brightness|sound|media) |scroll |press (?:ctrl\+[=0-]|ctrl\+tab|page(?:up|down))")  # harmless, and easy to correct: no wait
+    CLOSE_MS = 350
+    FINAL = re.compile(r"window close|press ctrl\+w$|system lock|type ")  # a breath in the sentence must not do this
+    LEVEL = re.compile(r"system (?:volume|brightness) |say ")  # the rest of a sentence may change these
 
     def __init__(self, session: Session, stt, wake: bool = False):
         self.s, self.stt, self.wake = session, stt, wake
@@ -1000,6 +1005,13 @@ class Listener:
         f = self.s.ring.newest()
         steps, rest = self.s.lane.split(body, (f.width, f.height), partial=not final)
         raws = [x.command.raw for x in steps]
+        if not final and (wait := next((i for i, r in enumerate(raws) if self.FINAL.match(r)), None)) is not None:
+            steps, rest, raws = steps[:wait], unsplit(steps[wait:], rest), raws[:wait]
+        n = len(self.ran)
+        if 0 < n <= len(raws) and raws[:n - 1] == self.ran[:-1] and raws[n - 1] != self.ran[-1] and self.failed < 0 \
+                and (was := self.LEVEL.match(self.ran[-1])) and raws[n - 1].startswith(was[0]):
+            self.ran.pop()  # "turn the volume up" ... "to fifty"
+            self.done.pop()
         if raws[:len(self.ran)] == self.ran:  # a changed transcript never repeats a step
             for step in steps[len(self.ran):]:
                 if self.failed >= 0:
@@ -1011,6 +1023,15 @@ class Listener:
                 else:
                     self.done.append(line)
         return rest if self.failed < 0 else unsplit(steps[self.failed:], rest)
+
+    def silence(self, text: str) -> int:
+        """How long you must be silent after these words before they run."""
+        body = self.addressed(text)
+        steps, rest = self.s.lane.split(body) if body else ([], "")
+        raws = [x.command.raw for x in steps]
+        if any(self.FINAL.match(r) for r in raws):
+            return self.CLOSE_MS
+        return self.LISTEN_MS if raws and not rest and all(self.QUICK.match(r) for r in raws) else self.PAUSE_MS
 
     def speculate(self, rest: str) -> None:
         if rest == self.planned:
@@ -1044,20 +1065,30 @@ class Listener:
         from .audio.vad import EnergyVAD
 
         vad, last, checked, paused = None, 0.0, 0.0, False
+        pauses, known = 0, (-1, "")  # the number of the pause, and the words that were recognized in it
         busy: asyncio.Task | None = None
 
         def speakers(pcm: bytes, rate: int, final: bool = False) -> bool | None:
             return self.detector.from_speakers(len(pcm) / 2 / rate, final) if self.detector is not None and rate == 16000 else False
 
-        async def partial(pcm: bytes, rate: int, pause: bool) -> None:
+        async def partial(pcm: bytes, rate: int, pause: int) -> None:
+            """pause: its number, 0 while you talk"""
+            nonlocal known
             if speakers(pcm, rate) is not False:
                 return  # a video talks, or it is too early to know
             text = await self.stt.transcribe(pcm, rate)
             if invented(text, len(pcm) / 2 / rate):
                 return
             tell("words", text)
+            if pause:
+                known = pause, text
+                need = self.silence(text)
+                while paused and pause == pauses and vad._active and vad._silent_ms < need:
+                    await asyncio.sleep(0.004)
+                if not paused or pause != pauses:
+                    return  # you went on talking
             # A whole sentence and then silence: no need to wait for the end of the pause.
-            rest = await self.heard(text, final=pause and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."))
+            rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."))
             if pause and rest and len(rest.split()) >= 2:
                 self.speculate(rest)
 
@@ -1094,10 +1125,11 @@ class Listener:
                             self.withdraw()
                             tell("nothing")
                             continue
-                    if free and vad._silent_ms >= self.PAUSE_MS and not paused:
-                        paused, busy = True, asyncio.create_task(partial(ev.pcm, rate, True))
+                    if free and vad._silent_ms >= self.LISTEN_MS and not paused:
+                        paused, pauses = True, pauses + 1
+                        busy = asyncio.create_task(partial(ev.pcm, rate, pauses))
                     elif free and now - last >= self.PARTIAL_S and vad._silent_ms == 0:
-                        last, busy = now, asyncio.create_task(partial(ev.pcm, rate, False))
+                        last, busy = now, asyncio.create_task(partial(ev.pcm, rate, 0))
                 else:
                     if busy is not None:
                         await asyncio.gather(busy, return_exceptions=True)
@@ -1105,7 +1137,7 @@ class Listener:
                         self.withdraw()
                         tell("nothing")
                         continue
-                    text = await self.stt.transcribe(ev.pcm, rate)
+                    text = known[1] if paused and known[0] == pauses and self.ran and not self.planned else await self.stt.transcribe(ev.pcm, rate)
                     if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate):
                         self.withdraw()
                         tell("nothing")

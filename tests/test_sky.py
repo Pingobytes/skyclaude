@@ -216,6 +216,23 @@ def test_voice_needs_the_name_and_never_repeats_a_step(index):
     asyncio.run(go())
 
 
+def test_a_breath_in_the_sentence(index):
+    """The first words are sometimes a complete request, and then the sentence goes on."""
+    async def go():
+        s = FakeSession(index)
+        ear = sky.Listener(s, None)
+        await ear.heard("turn the volume up", final=True)
+        await ear.heard("Turn the volume up to fifty.", final=True)
+        assert s.ran == ["system volume up", "system volume 50"] and ear.ran == ["system volume 50"]
+        s = FakeSession(index)
+        ear = sky.Listener(s, None)
+        assert await ear.heard("Close this window. When", final=False) and not s.ran  # it cannot be undone
+        assert await ear.heard("Close this window. When the download is done.", final=True) and not s.ran
+        assert ear.silence("close this window") > ear.silence("open the calculator") > ear.silence("volume up")
+
+    asyncio.run(go())
+
+
 def test_stop_words():
     assert all(sky.STOP.match(t) for t in ("stop", "Stop that.", "cancel", "never mind", "please stop now"))
     assert not any(sky.STOP.match(t) for t in ("stop the music", "cancel my meeting"))

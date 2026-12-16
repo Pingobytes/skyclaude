@@ -150,6 +150,12 @@ def test_these_need_claude(words):
     assert lines(words)[0] == []
 
 
+@pytest.mark.parametrize("words", ["Close this window. When the download is done.", "mute it, but not Spotify", "pause the music, in ten minutes",
+                                   "lock the screen, if I am away"])
+def test_a_condition_changes_the_first_part(words):
+    assert lines(words) == ([], words)
+
+
 def test_only_the_first_part_is_local():
     assert lines("take a screenshot and send it to Bob") == (["system screenshot screen"], "send it to Bob")
 
