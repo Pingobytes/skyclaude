@@ -80,8 +80,23 @@ The round button in the corner:
 ## What it understands
 
 - **Simple steps at once.** "Open the calculator", "open YouTube", "search up cats on YouTube", "put it on the left half" and "scroll down" run on this computer, in milliseconds, also while Claude works on something else.
-- **Everyday requests, too.** Sound, microphone, music, brightness, dark mode, screenshots, tabs, zoom, "close this window", timers and reminders, the time in a city, sums, units, spelling, new folders and text files, the name of the song that plays, web searches for prices, news and opening times, and "type ..." into a text field. On Windows, only the night light goes to Claude; a reminder there needs SkyClaude to stay open.
-- **Voice without a wait.** The action comes about 0.15 s after your last word (recorded test voices, RTX 5070 Ti). If a game or another model fills the graphics card, a small model on the processor takes over (0.2 s). On a Windows computer without such a card it is about 0.4 s. Closing a window, locking and typing wait for a longer silence, so that a breath in the middle of a sentence cannot cause them.
+- **Everyday requests, too.** Sound, microphone, music, brightness, dark mode, screenshots, tabs, zoom, "close this window", timers and reminders, the time in a city, sums, units, spelling, new folders and text files, the name of the song that plays, web searches for prices, news and opening times, and "type ..." into a text field. On Windows, the night light, Bluetooth, do not disturb and "keep this window on top" go to Claude; a reminder there needs SkyClaude to stay open.
+- **Direct control, without Claude.** For everything that has no easy name:
+
+  | Say | What happens |
+  |---|---|
+  | "show numbers", then "five" | Each button gets a number; the number clicks it |
+  | "show the grid", then "seven" | A 3 x 3 grid gets smaller with each number, for places without a button |
+  | "click Save", "double click", "right click" | Clicks the named button, or at the pointer |
+  | "keep scrolling down", "faster", "stop" | Scrolls until you say stop or touch the mouse |
+  | "start dictation", "scratch that", "stop dictation" | Writes what you say; takes the last part back |
+  | "again" | Repeats the last harmless step |
+  | "tab three", "find invoice on this page", "next desktop" | Browser tabs, search in the page, desktops |
+  | "tell me when it says complete" | Watches the screen for a word, up to 30 minutes |
+  | "do not disturb", "turn off Bluetooth", "cancel the timer" | System switches (Linux) |
+
+  These are new. They were tested on the private KDE desktop, but not yet on Windows, and the system switches not yet on a real system.
+- **Voice without a wait.** The action comes about 0.15 s after your last word (recorded test voices, RTX 5070 Ti). If a game or another model fills the graphics card, a small model on the processor takes over (0.2 s). On a Windows computer without such a card it is about 0.4 s. Closing a window, locking and typing wait for a longer silence, so that a breath in the middle of a sentence cannot cause them. While the screen is locked, SkyClaude ignores all speech.
 - **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
 - **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
 - **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
@@ -149,6 +164,7 @@ flowchart LR
 ```
 
 - `src/skyclaude/sky.py`, `sky_live.py`: the session, the voice listener, the conversation with Claude
+- `src/skyclaude/instant.py`, `everyday.py`, `hands.py`: what runs on this computer without Claude
 - `src/skyclaude/linux/`: video, input, windows, text reader, the app
 - `src/skyclaude/windows/`: the same parts for Windows (SendInput, raw input, UI Automation, Windows text recognition)
 - `src/skyclaude/audio/`: speech detection and recognition
