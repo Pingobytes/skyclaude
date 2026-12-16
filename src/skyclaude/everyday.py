@@ -35,8 +35,9 @@ RULES: list[tuple[str, str]] = [
     (rf"(?:turn|bring) (?:down {THE}(?:volume|sound|audio|music|speakers?|it)|{THE}(?:volume|sound|audio|music|speakers?|it) down)|"
      rf"(?:decrease|lower|reduce) {THE}(?:volume|sound)|quieter|softer|(?:make (?:it|this|that|the music|the sound) )(?:quieter|softer|less loud)|volume down|"
      rf"(?:it'?s |that'?s )?(?:way )?too loud", "system volume down"),
-    (rf"(?:(?:set|turn|put|bring|change|increase|raise|lower|reduce|decrease) )?{THE}(?:volume|sound)(?:(?: up| down)? (?:to|at))? {N}", "system volume {n}"),
-    (rf"(?:(?:set|turn|put|change) )?{THE}(?:volume|sound)(?: up)? (?:to |at )?(?:the )?(?:max(?:imum)?|full|all the way up)", "system volume 100"),
+    # "Raise the volume 10 percent" is a step and not a level: "to" must be there.
+    (rf"(?:(?:set|put|change) )?{THE}(?:volume|sound)(?: (?:to|at))? {N}|(?:turn|bring|increase|raise|lower|reduce|decrease|crank) (?:(?:up |down )?{THE}(?:volume|sound|music|it)|{THE}(?:volume|sound|music|it) (?:up|down)) to {N}", "system volume {n}"),
+    (rf"(?:(?:set|turn|put|change) )?{THE}(?:volume|sound)(?: up)? (?:to |at )?(?:the )?(?:max(?:imum)?|full|all the way up)|(?:full|max(?:imum)?) (?:volume|sound)", "system volume 100"),
     (rf"muted?(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch|shut) (?:off {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) off)", "system sound off"),
     (rf"unmute(?: {THE}(?:sound|volume|audio|music|computer|pc|speakers?|it|everything))?|(?:turn|switch) (?:(?:back )?on {THE}(?:sound|audio|volume)|{THE}(?:sound|audio|volume) (?:back )?on)", "system sound on"),
     (rf"(?:mute|turn off|switch off) {THE}(?:mic|microphone)|turn {THE}(?:mic|microphone) off", "system microphone off"),
@@ -48,12 +49,13 @@ RULES: list[tuple[str, str]] = [
     (rf"skip(?: (?:to )?{THE}(?:next |this )?(?:song|track|one|video|episode))?|next (?:song|track|video|episode)|(?:play|go to|skip to|put on) {THE}next (?:song|track|one|video|episode)|"
      rf"skip (?:it|this)", "system media next"),
     (rf"(?:previous|last) (?:song|track)|(?:play|go back to|go to) {THE}(?:previous|last) (?:song|track|episode|video|one)", "system media previous"),
-    (rf"(?:(?:skip|jump) (?:ahead|forward)|fast ?-?forward)(?: {THE}{MUSIC})?(?: (?:by )?{SPAN})?(?: in {THE}{MUSIC})?|go (?:ahead|forward) (?:by )?{SPAN}", "system media forward {s}"),
-    (rf"(?:rewind|(?:skip|jump) back)(?: {THE}{MUSIC})?(?: (?:by )?{SPAN})?(?: in {THE}{MUSIC})?|go back (?:by )?{SPAN}(?: in {THE}{MUSIC})?", "system media back {s}"),
+    (rf"(?:(?:skip|jump) (?:ahead|forward)|fast ?-?forward)(?: {THE}{MUSIC})?(?: (?:by )?{SPAN})?(?: in {THE}{MUSIC})?|go (?:ahead|forward) (?:by )?{SPAN}|skip {SPAN}|forward {SPAN}", "system media forward {s}"),
+    (rf"(?:rewind|(?:skip|jump) back)(?: {THE}{MUSIC})?(?: (?:by )?{SPAN})?(?: in {THE}{MUSIC})?|go back (?:by )?{SPAN}(?: in {THE}{MUSIC})?|back {SPAN}", "system media back {s}"),
     # screen
     (rf"(?:turn up|increase|raise) {THE}(?:{SCREEN})|turn {THE}(?:{SCREEN}) up|brighter|make {THE}(?:screen|display|monitor|it) (?:a (?:little |bit |little bit )?)?brighter|(?:it'?s |the screen is |the screen'?s )?too dark(?: in here)?", "system brightness up"),
     (rf"(?:turn down|decrease|lower|reduce|dim) {THE}(?:{SCREEN})|turn {THE}(?:{SCREEN}) down|dimmer|make {THE}(?:screen|display|monitor|it) (?:a (?:little |bit |little bit )?)?(?:dimmer|darker|less bright)|(?:it'?s |the screen is |the screen'?s )?too bright", "system brightness down"),
-    (rf"(?:(?:set|turn|put|change|increase|raise|lower|reduce|decrease|dim) )?{THE}(?:{SCREEN})(?:(?: up| down)? (?:to|at))? {N}", "system brightness {n}"),
+    (rf"(?:(?:set|put|change) )?{THE}(?:(?:screen|display|monitor)(?:'s)? )?brightness(?: (?:to|at))? {N}|(?:turn|increase|raise|lower|reduce|decrease|dim|set) (?:up |down )?{THE}(?:{SCREEN})(?: up| down)? to {N}", "system brightness {n}"),
+    (r"(?:(?:set|put|turn) )?(?:the )?(?:(?:screen )?brightness(?: up)? (?:to |at )?(?:the )?(?:max(?:imum)?|full|all the way up)|(?:full|max(?:imum)?) brightness)", "system brightness 100"),
     (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate |make (?:it|everything) |(?:switch|change|set|put|turn) (?:the |my )?(?:desktop|computer|pc|system|screen|everything|windows) (?:to|in|into) )?(?:the )?dark(?: (?:mode|theme))(?: on)?|turn (?:the )?dark mode on", "system theme dark"),
     (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate |(?:switch|change|set|put|turn) (?:the |my )?(?:desktop|computer|pc|system|screen|everything|windows) (?:to|in|into) )?(?:the )?light (?:mode|theme)(?: on)?|(?:turn|switch) (?:off (?:the )?dark (?:mode|theme)|(?:the )?dark (?:mode|theme) off)|disable dark mode", "system theme light"),
     (r"(?:(?:turn|switch) on |enable |activate )(?:the )?(?:night (?:light|mode|color)|blue light filter)|turn (?:the )?night (?:light|mode|color) on", "system nightlight on"),
@@ -62,10 +64,15 @@ RULES: list[tuple[str, str]] = [
     (r"(?:(?:take|make|grab|capture|get)(?: me)? )?(?:a )?(?:screen ?shot|screen capture) of (?:this|the|the current|the active|my) window", "system screenshot window"),
     (rf"(?:minimi[sz]e|hide) (?:everything|all|all of it|{THE}(?:open )?windows|all of my windows|all the open windows|every window)|(?:show|go to|take me to|get me to|clear)(?: me)? {THE}desktop", "system desktop now"),
     (r"what(?:'s| is)(?: currently)? playing(?: (?:in|on) .+)?|what (?:song|music|track) is (?:this|that|it|playing|on)|(?:what(?:'s| is) )?(?:the name of )?this song|who (?:sings|is singing) this(?: song)?", "system playing now"),
-    (r"lock (?:(?:the|my|this) )?(?:screen|computer|pc|machine|laptop|desktop)|lock (?:it|this|everything)(?: up)?", "system lock now"),
+    (r"lock (?:(?:the|my|this) )?(?:screen|computer|pc|machine|laptop|desktop)", "system lock now"),
     # keys of the active window
     (r"(?:close|get rid of) (?:this|that|the|the current|current) tab", "press ctrl+w"),
-    (r"(?:reopen|bring back|restore|open|get back) (?:(?:the|that|my) )?(?:last |closed |last closed |tab i just closed|tab i closed)(?: ?tab)?", "press ctrl+shift+t"),
+    (r"(?:reopen|bring back|restore|open|get back) (?:(?:the|that|my) )?(?:last |closed |last closed |tab i just closed|tab i closed)(?: ?tab)?|(?:reopen|bring back) (?:the|that|my) tab", "press ctrl+shift+t"),
+    (r"open (?:a|another|one more) tab", "press ctrl+t"),
+    (r"(?:copy|cop) (?:it|this|the (?:selection|text|selected text))", "press ctrl+c"),
+    (r"undo (?:it|this|the last (?:change|step))", "press ctrl+z"),
+    (r"select (?:everything|all (?:the|of the|of it)(?: text)?|all text)", "press ctrl+a"),
+    (r"back", "press alt+left"),
     (r"(?:go to |switch to |show )?(?:the )?next tab|(?:change|switch) tabs?", "press ctrl+tab"),
     (r"(?:go (?:back )?to |switch (?:back )?to |show )?(?:the )?(?:previous|last) tab|go back a tab", "press ctrl+shift+tab"),
     (rf"(?:refresh|reload)(?: {THE}(?:page|tab|site|website|browser|it))?", "press f5"),
@@ -73,8 +80,8 @@ RULES: list[tuple[str, str]] = [
     (rf"zoom out(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|font size|text size|writing|words) (?:(?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser) )?smaller", "press ctrl+-"),
     (r"(?:reset|normal) zoom|zoom (?:back )?to (?:normal|100(?: percent|%)?)", "press ctrl+0"),
     (rf"go (?:back )?to {THE}(?:(?:previous|last) page|page (?:i was (?:just )?on|before))|(?:go )?back (?:a|one) page|previous page", "press alt+left"),
-    (r"(?:go |scroll )?(?:all the way )?(?:back )?(?:up )?to the top(?: of (?:the|this) page)?", "press ctrl+home"),
-    (r"(?:go |scroll )?(?:all the way )?(?:down )?to the bottom(?: of (?:the|this) page)?", "press ctrl+end"),
+    (r"(?:go |scroll )?(?:all the way )?(?:back )?(?:up )?to the top(?: of (?:the|this) page)?|scroll all the way (?:back )?up", "press ctrl+home"),
+    (r"(?:go |scroll )?(?:all the way )?(?:down )?to the bottom(?: of (?:the|this) page)?|scroll all the way down", "press ctrl+end"),
     (r"(?:switch|go|change)(?: back)? to (?:the |my )?(?:other|previous|last) (?:window|app|program)", "press alt+tab"),
     (r"redo(?: (?:that|it))?", "press ctrl+shift+z"),
     (rf"save(?: {THE}(?:file|document|it|work|changes))?(?: file| document)?", "press ctrl+s"),
@@ -83,17 +90,18 @@ RULES: list[tuple[str, str]] = [
 
 
 def _compiled(pattern: str):
-    n = iter(range(9))  # the length of time can stand at several places of one pattern
-    return re.compile("(?:" + re.sub(r"\(\?P<S>", lambda _m: f"(?P<s{next(n)}>", pattern) + ")", re.I)
+    n = iter(range(99))  # a length of time or a number can stand at several places of one pattern
+    return re.compile("(?:" + re.sub(r"\(\?P<(S|n)>", lambda m: f"(?P<{m[1].lower()}{next(n)}>", pattern) + ")", re.I)
 
 
 _RULES = [(_compiled(p), line) for p, line in RULES]
 _TAIL = re.compile(LITTLE + r"$", re.I)
 CLOSE = re.compile(rf"(?:close|quit|exit|shut|shut down|kill)(?: down)? (?:out of )?(?P<what>.+)", re.I)
-CURRENT = re.compile(rf"(?:this|that|it|(?:this|that|the|the current|the active|my) {WIN}|current window)", re.I)
-PRIVATE = re.compile(r"(?:open|start|launch)(?: up)?(?: me)? (?:(?:a|an|the) )?(?:new )?(?:incognito|private)(?: (?:window|tab|browser|mode|browsing)){0,2}", re.I)
-WEATHER = re.compile(r"(?:what(?:'s| is| will) (?:the )?weather|how(?:'s| is) the weather|(?:show|tell|check)(?: me)? the weather|(?:is it|will it) (?:going to |gonna )?(?:rain|snow|be sunny)|weather)(?: (?:like|going to be(?: like)?|be(?: like)?|forecast|outside|today|tomorrow|tonight|right now|now|this \w+|next week|on \w+day|for (?:today|tomorrow|tonight|this \w+)|in [a-z .'-]{2,40}))*", re.I)
-TIME = re.compile(r"what(?:'s| is)? (?:the )?(?:(?:current )?time(?: is it)?|time it is)(?: (?:right )?now)?(?: in (?P<city>[a-z .'-]+?))?(?: right(?: now)?| now)?", re.I)
+CURRENT = re.compile(r"(?:(?:this|that|the|the current|the active|my) (?:window|app|program)|current window)", re.I)
+CURRENT_SHORT = re.compile(r"close (?:this|that|it)", re.I)  # "Quit it!" and "Kill it!" are talk
+PRIVATE = re.compile(r"(?:open|start|launch)(?: up)?(?: me)? (?:(?:a|an|the) )?(?:new )?(?:incognito|private)(?: (?:window|tab|browser|mode|browsing)){0,2}|(?:go )?incognito(?: mode| window)?", re.I)
+WEATHER = re.compile(r"(?:what(?:'s| is| will) (?:the )?weather|how(?:'s| is) the weather|(?:show|tell|check)(?: me)? the weather|(?:is it|will it) (?:going to |gonna )?(?:rain|snow|be sunny)|weather)(?: (?:like|going to be(?: like)?|be(?: like)?|forecast|outside|today|tomorrow|tonight|right now|now|this \w+|next week|on \w+day|for (?:today|tomorrow|tonight|this \w+)|in [a-z .'-]{2,40}))*|what(?:'s| is) the temperature(?: (?:outside|today|right now|in (?!here\b)[a-z .'-]{2,40}))*", re.I)
+TIME = re.compile(r"(?:what(?:'s| is)? (?:the )?(?:(?:current )?time(?: is it)?|time it is)|the (?:current )?time)(?: (?:right )?now)?(?: in (?P<city>[a-z .'-]+?))?(?: right(?: now)?| now)?", re.I)
 DATE = re.compile(r"what(?:'s| is)? (?:(?:the|today'?s) date(?: today)?|day is (?:it|today)(?: today)?|today|the day today)|what date is (?:it|today)(?: today)?", re.I)
 SPACE = re.compile(r"(?:how much (?:free |disk |storage |free disk |hard drive )?space (?:do i have|is|have i got|is there|i have)(?: (?:left|free|still free))?(?: (?:on|in) (?:(?:my|the|this) )?(?:computer|pc|disk|drive|hard drive|laptop|machine|main drive))?(?: left)?|(?:is|check if|see if) my (?:disk|drive|hard drive) (?:is )?(?:almost |nearly )?full)", re.I)
 BATTERY = re.compile(r"(?:how much battery (?:do i have|is|i have)(?: left)?(?: on (?:the|my|this) (?:laptop|computer))?|what(?:'s| is) (?:my|the) battery(?: level| percentage)?|battery(?: level)?)", re.I)
@@ -112,9 +120,9 @@ ASK = re.compile(r"^(?:tell|show) me\s+|^(?:check|find out|see)\s+(?=(?:how|what
 # Facts that a search page shows at once.
 FACTS = [
     re.compile(r"(?:(?:show|tell|get) me |check |what(?:'s| is) |look up )?(?P<q>the (?:(?:current|latest|live) )?(?:price|cost|value|stock price|exchange rate|population|score) of (?!(?:this|that|it|my|the)\b).+?)(?: (?:right )?now| right)?", re.I),
-    re.compile(r"(?P<q>(?:what time|when) (?:does|do) (?!my\b)(?:the )?.+ (?:open|close|shut)s?(?: (?:today|tomorrow|tonight|on \w+day))?)", re.I),
+    re.compile(r"(?P<q>(?:what time|when) (?:does|do) (?!(?:my|he|she|it|they|we|you|i|this|that|these|those)\b)(?:the )?.+ (?:open|close|shut)s?(?: (?:today|tomorrow|tonight|on \w+day))?)", re.I),
     re.compile(r"(?:(?:show|tell|read|get|give) me |what(?:'s| is| are) |check |look up )?(?:the |today'?s |this morning'?s )?(?P<q>(?:latest |top |local )?news(?: headlines)?(?: (?:from )?(?:today|this morning|tonight))?)", re.I),
-    re.compile(r"find out (?P<q>(?:how|what|when|where|who|why|which)\b(?!.*\b(?:my|this|that|these|i|we)\b).{8,})", re.I),
+    re.compile(r"find out (?P<q>(?:how|what|when|where|who|why|which)\b(?!.*\b(?:my|this|that|these|i|we|he|she|it|they|you|him|her|them)\b).{8,})", re.I),
     re.compile(r"search for (?P<q>(?:the (?:best|cheapest|latest|nearest|top|fastest|easiest)|a (?:good|cheap|simple|quick|easy)|how to|cheap|recipes?)\b(?!.*\b(?:my|this|that|these|file|folder|document|e-?mail|page)\b).{4,})", re.I),
     re.compile(r"(?P<q>(?!.*\b(?:my|this|that|these)\b)convert .+ (?:dollars|euros|pounds|yen|francs|usd|eur|gbp|rupees|yuan|aud|cad))(?: to .+)?", re.I),
 ]
@@ -130,8 +138,8 @@ MEASURES = [
 CONVERT = re.compile(r"(?:convert|what(?:'s| is| are)|how much (?:is|are))\s+(?P<n>.+?)\s+(?P<a>(?:degrees )?[a-z]+)\s+(?:to|in|into)\s+(?P<b>(?:degrees )?[a-z]+)|"
                      r"how many\s+(?P<b2>[a-z]+)\s+(?:are|is)(?: in)?\s+(?P<n2>.+?)\s+(?P<a2>[a-z]+)", re.I)
 # Words to write as they are. "Type my address" or "type hello and send it" is work for Claude.
-DICTATE = re.compile(r"type\s+(?P<q>[\"“']?)(?P<t>(?!(?:my|the|a|an|this|that|it|in|out|up|something|what|whatever|down|some|your|his|her)\b).{2,2000}?)[\"”']?", re.I | re.S)
-DO_MORE = re.compile(r"\b(?:and|then)\s+(?:then\s+)?(?:press|hit|send|click|save|open|search|go|submit|close|post|delete|select|copy|paste|make|print|type)\b|"
+DICTATE = re.compile(r"type\s+(?P<q>[\"“']?)(?P<t>(?!(?:(?:one|two|1|2|i|ii|a|b) (?:is|are|diabetes|errors?)\b|(?:faster|slower|louder|quieter)\b|my|the|a|an|this|that|it|in|out|up|something|what|whatever|down|some|your|his|her)\b).{2,2000}?)[\"”']?", re.I | re.S)
+DO_MORE = re.compile(r"(?:\b(?:and|then)|[,.;])\s+(?:then\s+)?(?:press|hit|send|click|save|open|search|go|submit|close|post|delete|select|copy|paste|make|print|type)\b|"
                      r"\b(?:in|into|to|on|at)\s+(?:the|my|this|that|a|here|there|discord|word|google|slack|whatsapp|notepad|search)\b|\benter\b|[\"\n\\]", re.I)
 SEARCH_THERE = re.compile(r"(?:search|look)(?: for| up)?\s+(?P<q>.+)", re.I)
 # "Close Chrome, it's frozen": the second part asks for nothing.
@@ -169,7 +177,7 @@ def duration(text: str) -> int | None:
     """"an hour and a half", "twenty five minutes", "1 minute 30 seconds" in seconds"""
     s = re.sub(r"\b(?:another|about)\b", "", text.lower()).strip()
     s = re.sub(r"^half an? hour$", "30 minutes", s)
-    s = re.sub(r"^(?:an|one) hour and a half$", "90 minutes", s)
+    s = re.sub(r"^(.+?) (hour|minute)s? and a half$", lambda m: f"{(number(m[1]) or -1) + .5} {m[2]}s", s)
     s = re.sub(r"^(.+?) and a half (hour|minute)s?$", lambda m: f"{(number(m[1]) or 0) + .5} {m[2]}s", s)
     total, rest = 0.0, s
     while rest:
@@ -275,7 +283,12 @@ def say(text: str) -> Command:
     return Command("say", {"text": text}, f'say "{text}"')
 
 
+AND_DO = re.compile(r"\b(?:and|then)\s+(?:then\s+)?(?:book|open|buy|order|send|tell|show|play|click|close|write|type|save|copy|put|add|make|read|download|reserve|call|e-?mail|message|print|set)\b", re.I)
+
+
 def facts(s: str) -> Command | None:
+    if AND_DO.search(s):
+        return None
     for p in FACTS:
         if m := p.fullmatch(s):
             from .desktop import apps as _apps
@@ -374,14 +387,13 @@ def reminder(s: str) -> Command | None:
             seconds = duration(when[3:]) if when.lower().startswith("in ") else until(when[3:])
             return remind(seconds, m["what"]) if seconds else None
     if re.search(r"\b(?:timer|alarm|countdown)\b", s, re.I):
-        rest = re.sub(r"^(?:(?:set|start|make|create|give)(?: me)? )?(?:an? |the |another )?", "", s, flags=re.I)
-        rest = re.sub(r"\s+(?:so|because|to|and)\b.*$", "", rest, flags=re.I)
+        rest = re.sub(r"^(?:(?:set|start|make|create|give)(?: me)? )?(?:an? (?!hour|half)|the |another )?", "", s, flags=re.I)
+        rest = re.sub(r"\s+(?:so|because|to)\b.*$", "", rest, flags=re.I)  # not "and": "an hour and a half"
+        if (m := re.fullmatch(r"alarm (?:for|at) (.+)", rest, re.I)) and (seconds := until(m[1])):
+            return remind(seconds, "This is your alarm.")
         if m := re.fullmatch(r"(?:(?:timer|alarm|countdown) (?:for |of |in )?(?P<a>.+)|(?P<b>.+?)[ -](?:timer|countdown|alarm))", rest, re.I):
             seconds = duration((m["a"] or m["b"]).replace("-", " "))
             return remind(seconds, "The time is up.") if seconds else None
-        if m := re.fullmatch(r"alarm (?:for|at) (.+)", rest, re.I):
-            seconds = until(m[1])
-            return remind(seconds, "This is your alarm.") if seconds else None
     return None
 
 
@@ -399,10 +411,10 @@ def match(s: str, apps) -> Command | None:
             m = pattern.fullmatch(text)
             if not m:
                 continue
-            got = {k: v for k, v in m.groupdict().items() if not re.fullmatch(r"s\d", k)}
-            span = next((v for k, v in m.groupdict().items() if v and k not in got), "")
-            if got.get("n"):
-                n = number(got["n"])
+            got = {k: v for k, v in m.groupdict().items() if not re.fullmatch(r"[sn]\d+", k)}
+            span, count = (next((v for k, v in m.groupdict().items() if v and re.fullmatch(rf"{x}\d+", k)), "") for x in "sn")
+            if count:
+                n = number(count)
                 if not isinstance(n, int) or n > 100:
                     return None
                 got["n"] = str(n)
@@ -413,9 +425,9 @@ def match(s: str, apps) -> Command | None:
         app = apps.usual("browser")
         return Command("open", {"app": app, "text": app.name, "private": True}, f'open "{app.name}" in a private window') if app else None
     if m := CLOSE.fullmatch(s):
-        if CURRENT.fullmatch(m["what"]):
+        if CURRENT.fullmatch(m["what"]) or CURRENT_SHORT.fullmatch(s):
             return parse_line("window close")
-        app = apps.find(re.sub(r"^(?:the|my)\s+|\s+(?:app|window|program)$", "", m["what"], flags=re.I))
+        app = apps.find_open(re.sub(r"^(?:the|my)\s+|\s+(?:app|window|program)$", "", m["what"], flags=re.I))
         return Command("window", {"action": "close", "app": app.name}, f'window close "{app.name}"') if app else None
     if WEATHER.fullmatch(s):
         from .desktop import apps as _apps

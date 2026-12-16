@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..desktop import IS_WINDOWS
 from ..proc import end
+from .sources import at_once
 from .whisper_local import whisper_python
 
 WORKER = Path(__file__).with_name("speech_worker.py")
@@ -79,7 +80,7 @@ class SpeechDetector:
     async def _listen_to_speakers(self) -> None:
         """What this computer plays now. Only its loudness is used."""
         command = [sys.executable, "-I", str(Path(__file__).parents[1] / "windows" / "loopback.py")] if IS_WINDOWS else \
-            ["pw-record", "-P", "{ stream.capture.sink=true }", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"]
+            at_once("pw-record", "-P", "{ stream.capture.sink=true }", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
         proc = await asyncio.create_subprocess_exec(
             *command, stdin=asyncio.subprocess.PIPE if IS_WINDOWS else None, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         try:
@@ -88,6 +89,10 @@ class SpeechDetector:
                 del self._played[:-4 * BLOCK]
         finally:
             await end(proc)
+
+    @property
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.returncode is None
 
     async def voiced(self, pcm: bytes) -> bool:
         """One block of 32 ms."""

@@ -3,12 +3,20 @@ import datetime as dt
 
 import pytest
 
-from skyclaude import everyday
+from skyclaude import commands, everyday
 from skyclaude.commands import parse_line
 from skyclaude.instant import InstantLane
 from skyclaude.sky import enable_commands
 
-enable_commands()
+
+@pytest.fixture(autouse=True)
+def sky_commands():
+    before = set(commands.MUTATING)
+    enable_commands()
+    yield
+    commands.sky_enabled = False
+    commands.MUTATING.clear()
+    commands.MUTATING.update(before)
 
 
 class Apps:
@@ -16,6 +24,8 @@ class Apps:
 
     def find(self, _name):
         return None
+
+    find_open = find
 
     def is_browser(self, _app):
         return False

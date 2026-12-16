@@ -112,7 +112,7 @@ QUIET_S = 0.12  # a screen with no real change for this long is still
 
 # Teaches the speech model the name. No real command here: with very little
 # sound, the model repeats this text as if you had said it.
-VOICE_PROMPT = "Claude, what time is it? Claude, thank you."
+VOICE_PROMPT = "Claude, hello there. Claude, thank you."
 MAX_WORDS_S = 6.0  # nobody speaks faster; the model invented the text
 
 
@@ -206,11 +206,12 @@ class SkyGate(SafetyGate):
                 name = judge.name
             except Exception as exc:
                 answer, name = "", f"local ({type(exc).__name__})"
-        word, _, why = answer.strip().partition(":")
+        m = re.match(r"[\W_]*(OK|SERIOUS)\b[\s:.,*_–—-]*(.*)", answer, re.I | re.S)
+        word, why = (m[1].upper(), m[2]) if m else ("", "")
         ms = (time.perf_counter() - t0) * 1000
-        if word.strip(" .*").upper() == "OK":
+        if word == "OK" and not re.search(r"\bSERIOUS\b", why):
             return 0.0, ms, name
-        if word.strip(" .*").upper() == "SERIOUS":
+        if word:
             self.issue = " ".join(why.split())[:300] or "This can be hard to undo."
             return 1.0, ms, name
         grave = bool(GRAVE.search(f"{cmd.raw} {context}"))
@@ -590,6 +591,8 @@ class SkyExecutor(Executor):
         text = cmd.args["app"]
         if not self.live:
             return
+        if not text:
+            await self._arrival()  # "open Firefox and put it on the left"
         found = await asyncio.to_thread(kwin.windows)
         if text:
             window = apps.window_of(self.index.find(text), text, found)
@@ -687,9 +690,10 @@ async def settle(video, limit_s: float, should_stop=lambda: False, since: tuple[
     """
     now = time.monotonic()
     began, ended = since or (now, now)
+    still = video.still(began) if hasattr(video, "still") else None  # a film that plays already is no reaction
     while time.monotonic() - now < limit_s and not should_stop():
-        waited = time.monotonic() - ended
-        if waited >= (QUIET_S if video.changed_at > began else 0.6) and video.quiet_for() >= QUIET_S:
+        waited, changed = time.monotonic() - ended, still.last() if still is not None else video.changed_at
+        if waited >= (QUIET_S if changed > began else 0.6) and (time.monotonic() - changed if still is not None else video.quiet_for()) >= QUIET_S:
             return
         await asyncio.sleep(0.01)
 
@@ -796,6 +800,11 @@ class Session:
         if screen_locked():
             raise RuntimeError("the screen is locked; unlock it and try again")
         loop = asyncio.get_running_loop()
+
+        def on_kill() -> None:
+            self.out("Esc twice: stopping")
+            loop.call_soon_threadsafe(self.exit.set)
+
         self.tele = Telemetry(cfg.runs_dir, self.clock)
         self.tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=self.tele.session_id)
         self.lane = InstantLane()
@@ -808,17 +817,6 @@ class Session:
             self.video.monitor = cfg.display
         if self.video.asks and not self.video.token.exists():
             self.out("KDE will ask which screen to share. Pick one screen. Tick 'Allow restoring' to be asked only once.")
-        await asyncio.to_thread(self.video.start)
-        self.backend = await asyncio.to_thread(self._input) if self.live else DryRunBackend()
-        self.executor = SkyExecutor(self.backend, self.clock, self.killswitch, self.live, self.video, self.lane.apps)
-        # A request that this computer does itself is new: an old "stop" or a mouse movement before it does not count.
-        self.executor.should_stop = lambda: self.killswitch.stopped or (
-            not OWN_REQUEST.get() and bool(self.brain and self.brain.interrupted.is_set()))
-
-        def on_kill() -> None:
-            self.out("Esc twice: stopping")
-            loop.call_soon_threadsafe(self.exit.set)
-
         self.monitor = UserInputMonitor(
             self.killswitch, on_kill=on_kill,
             on_user_input=lambda kind: self.brain and loop.call_soon_threadsafe(self.brain.user_input, kind),
@@ -829,7 +827,22 @@ class Session:
                             confirm=make_confirm(self.monitor), live=self.live)
         self.extra = SKY_PROMPT + (SHOW_PROMPT if shutil.which("bigarrow") else "") + user_rules()
         self.system = system_prompt(getattr(self.provider, "coordinate_space", "pixels")) + self.extra
-        await self._warm()
+        # The slow parts do not need each other.
+        warm = asyncio.ensure_future(self._warm())
+        video, backend = await asyncio.gather(asyncio.to_thread(self.video.start), asyncio.to_thread(self._input) if self.live else asyncio.sleep(0, DryRunBackend()),
+                                              return_exceptions=True)
+        self.backend = None if isinstance(backend, BaseException) else backend
+        for failed in (video, backend):
+            if isinstance(failed, BaseException):
+                warm.cancel()
+                await asyncio.gather(warm, return_exceptions=True)
+                raise failed
+        self.executor = SkyExecutor(self.backend, self.clock, self.killswitch, self.live, self.video, self.lane.apps)
+        # A request that this computer does itself is new: an old "stop" or a mouse movement before it does not count.
+        self.executor.should_stop = lambda: self.killswitch.stopped or (
+            not OWN_REQUEST.get() and bool(self.brain and self.brain.interrupted.is_set()))
+
+        await warm
         d = self.video.display
         self.out(f"ready in {time.monotonic() - t0:.1f} s: live video of {d.width_pt:.0f}x{d.height_pt:.0f}, "
                  f"{self.provider.name}, {'LIVE' if self.live else 'dry run'}. Esc twice stops SkyClaude.")
@@ -863,7 +876,7 @@ class Session:
         """Run one local step. Returns its line for the planner, or None if Claude must do it."""
         if step.field and not await self.in_text_field():
             return None
-        verdict = Verdict("allow") if step.plain else await self.gate.check(step.command, self.ring.newest(), f"Task: {step.clause}")
+        verdict = Verdict("allow") if step.plain and self.gate.rule_check(step.command) is None else await self.gate.check(step.command, self.ring.newest(), f"Task: {step.clause}")
         if verdict.action == "deny":
             return f"{step.command.raw} (denied)"
         self.executor.answer = ""
@@ -1013,7 +1026,9 @@ class Listener:
     PAUSE_MS = 128  # so much silence, and the words count
     QUICK = re.compile(r"system (?:volume|brightness|sound|media) |scroll |press (?:ctrl\+[=0-]|ctrl\+tab|page(?:up|down)|(?:up|down|left|right)\b)|number \d|again|tab \d|stop scrolling|faster|slower")  # harmless, and easy to correct: no wait
     CLOSE_MS = 350
-    FINAL = re.compile(r"window close|press ctrl\+w$|press return|system lock|type |scratch|bluetooth|mic off|timers off")  # a breath in the sentence must not do this
+    UNDO = {"system sound off": "system sound on", "system sound on": "system sound off", "system microphone off": "system microphone on"}
+    PILES = re.compile(r"scroll |press |again|tab \d|number \d|stop scrolling|faster|slower|type |system (?:volume|brightness) (?:up|down)")  # once more is too much
+    FINAL = re.compile(r"window close|press ctrl\+w$|press return|system lock|type |scratch|bluetooth|mic off|timers off|system (?:remind|newfolder|newfile)")  # a breath in the sentence must not do this
     LEVEL = re.compile(r"system (?:volume|brightness) |say ")  # the rest of a sentence may change these
 
     def __init__(self, session: Session, stt, wake: bool = False):
@@ -1047,8 +1062,9 @@ class Listener:
             return None if SMALL_TALK.match(text) and not (recent and YES_NO.match(text)) else text
         return text if recent and (CUE.match(text) or (self.s.busy and STOP.match(text))) else None
 
-    async def heard(self, text: str, final: bool) -> str | None:
-        """Run new instant steps. Returns what is left for Claude."""
+    async def heard(self, text: str, final: bool, silent: bool = True) -> str | None:
+        """Run new instant steps. Returns what is left for Claude.
+        silent: you made a pause after these words."""
         if self.wrote or self.dictating:
             if final and not self.ran:  # "start dictation" itself is not for the field
                 await self.write(text)
@@ -1056,6 +1072,8 @@ class Listener:
         body = self.addressed(text)
         if body is None:
             return None
+        if not silent and (STOP.match(body) or TAKE_BACK.match(body)):
+            return ""  # "stop" can become "stop the music"
         if STOP.match(body):
             if not self.stopped:
                 self.stopped = True
@@ -1084,7 +1102,27 @@ class Listener:
                     self.failed = len(self.ran) - 1
                 else:
                     self.done.append(line)
+        elif final and steps and self.failed < 0:  # a breath: "Mute." ... "the microphone"
+            return await self.correct(steps, raws, rest)
         return rest if self.failed < 0 else unsplit(steps[self.failed:], rest)
+
+    async def correct(self, steps: list[Instant], raws: list[str], rest: str) -> str:
+        """The whole sentence means something else than its first part, which ran already."""
+        same = len(os.path.commonprefix([raws, self.ran]))
+        wrong = self.ran[same:]
+        if any(self.PILES.match(r) for r in [*wrong, *raws[same:]]) or any(self.FINAL.match(r) for r in wrong):
+            return rest
+        for raw in reversed(wrong):
+            if (back := parse_line(self.UNDO.get(raw, ""))) and isinstance(back, Command):
+                await self.s.instant(Instant(raw, back, True), time.monotonic())
+        self.ran, self.done = self.ran[:same], self.done[:same]
+        for i, step in enumerate(steps[same:], same):
+            self.ran.append(step.command.raw)
+            line = await self.s.instant(step, time.monotonic())
+            if line is None:
+                return unsplit(steps[i:], rest)
+            self.done.append(line)
+        return rest
 
     @property
     def dictating(self) -> bool:
@@ -1116,6 +1154,9 @@ class Listener:
         raws = [x.command.raw for x in steps]
         if any(self.FINAL.match(r) for r in raws):
             return self.CLOSE_MS
+        marks = len(getattr(getattr(self.s, "hands", None), "marks", ()))
+        if raws and (m := re.fullmatch(r"number (\d+)", raws[-1])) and int(m[1]) % 10 == 0 and int(m[1]) < marks:
+            return self.CLOSE_MS  # "twenty" ... "five"
         return self.LISTEN_MS if raws and not rest and all(self.QUICK.match(r) for r in raws) else self.PAUSE_MS
 
     def speculate(self, rest: str) -> None:
@@ -1146,19 +1187,46 @@ class Listener:
             self.s.cancel()
         self.hold, self.planned = None, ""
 
+    @staticmethod
+    def locked() -> bool:
+        try:
+            return kwin.screen_locked()
+        except Exception:
+            return False
+
+    def look_ahead(self, text: str) -> None:
+        """"Type ..." needs to know where the keyboard is: ask now, during the silence."""
+        body, ask = self.addressed(text), getattr(self.s, "ask_focus", None)
+        if ask is not None and body and any(s.field for s in self.s.lane.split(body)[0]):
+            ask()
+
     async def run(self, chunks) -> None:
+        try:
+            await self._run(chunks)
+        finally:  # the microphone goes off in the middle of a sentence: Claude must not wait for its end
+            self.withdraw()
+            if self.late is not None:
+                self.late.cancel()
+
+    async def _run(self, chunks) -> None:
         from .audio.vad import EnergyVAD
 
         vad, last, checked, paused = None, 0.0, 0.0, False
         pauses, known = 0, (-1, "")  # the number of the pause, and the words that were recognized in it
+        took, locked = 0.0, False
         busy: asyncio.Task | None = None
 
         def speakers(pcm: bytes, rate: int, final: bool = False) -> bool | None:
             return self.detector.from_speakers(len(pcm) / 2 / rate, final) if self.detector is not None and rate == 16000 else False
 
         async def recognize(pcm: bytes, rate: int) -> str:
+            nonlocal took
+            began = time.monotonic()
             try:
-                return await self.stt.transcribe(pcm, rate)
+                # shield: if you switch the microphone off now, the loaded model must not go away
+                text = await asyncio.shield(asyncio.ensure_future(self.stt.transcribe(pcm, rate)))
+                took = time.monotonic() - began
+                return text
             except (RuntimeError, OSError, asyncio.TimeoutError) as exc:  # one lost sentence must not end the listening
                 self.s.out(f"speech recognition failed, please say it again: {str(exc)[:120]}")
                 return ""
@@ -1166,7 +1234,7 @@ class Listener:
         async def partial(pcm: bytes, rate: int, pause: int) -> None:
             """pause: its number, 0 while you talk"""
             nonlocal known
-            if speakers(pcm, rate) is not False:
+            if speakers(pcm, rate, final=bool(pause)) is not False:
                 return  # a video talks, or it is too early to know
             text = await recognize(pcm, rate)
             if invented(text, len(pcm) / 2 / rate):
@@ -1175,6 +1243,7 @@ class Listener:
             if pause:
                 known = pause, text
                 need = self.silence(text)
+                self.look_ahead(text)
                 while paused and pause == pauses and vad._active and vad._silent_ms < need:
                     await asyncio.sleep(0.004)
                 if not paused or pause != pauses:
@@ -1182,9 +1251,16 @@ class Listener:
                 if self.dictating and not self.ran:
                     return await self.write(text)
             # A whole sentence and then silence: no need to wait for the end of the pause.
-            rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."))
+            rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."), silent=bool(pause))
             if pause and rest and len(rest.split()) >= 2:
                 self.speculate(rest)
+
+        async def safe(job) -> None:
+            """One request that fails must not end the listening."""
+            try:
+                await job
+            except Exception as exc:
+                self.s.out(f"error: {type(exc).__name__}: {str(exc)[:160]}")
 
         async for pcm, rate in chunks:
             vad = vad or EnergyVAD(rate=rate)
@@ -1197,6 +1273,10 @@ class Listener:
                     self.s.out("the speech detector stopped; loudness decides now")
             for ev in vad.feed(pcm, voiced):
                 now = time.monotonic()
+                if ev.kind == "start":
+                    locked = self.locked()
+                if locked:
+                    continue  # nobody sits at this computer
                 if ev.kind == "start":
                     tell("hearing")
                     if self.late is not None:  # the rest of the unfinished sentence
@@ -1221,9 +1301,9 @@ class Listener:
                             continue
                     if free and vad._silent_ms >= self.LISTEN_MS and not paused:
                         paused, pauses = True, pauses + 1
-                        busy = asyncio.create_task(partial(ev.pcm, rate, pauses))
-                    elif free and now - last >= self.PARTIAL_S and vad._silent_ms == 0:
-                        last, busy = now, asyncio.create_task(partial(ev.pcm, rate, 0))
+                        busy = asyncio.create_task(safe(partial(ev.pcm, rate, pauses)))
+                    elif free and now - last >= max(self.PARTIAL_S, 4 * took) and vad._silent_ms == 0:  # a slow recognition must not be busy when you stop
+                        last, busy = now, asyncio.create_task(safe(partial(ev.pcm, rate, 0)))
                 else:
                     if busy is not None:
                         await asyncio.gather(busy, return_exceptions=True)
@@ -1236,7 +1316,13 @@ class Listener:
                         self.withdraw()
                         tell("nothing")
                         continue
-                    rest = await self.heard(text, final=True)
+                    try:
+                        rest = await self.heard(text, final=True)
+                    except Exception as exc:
+                        self.s.out(f"error: {type(exc).__name__}: {str(exc)[:160]}")
+                        self.withdraw()
+                        tell("nothing")
+                        continue
                     if self.wrote:
                         tell("nothing")
                         continue
@@ -1384,23 +1470,44 @@ async def run(args) -> int:
     jobs: list[asyncio.Task] = []
     ears: list = [None, None]  # speech to text, and the task that listens
 
+    switch = asyncio.Lock()
+    wanted: list = [False]  # what you asked for last
+
+    def no_model(t) -> None:
+        if not t.cancelled() and t.exception() is not None:
+            session.out(f"error: no voice: {t.exception()}")
+            later.append(asyncio.ensure_future(voice(False)))
+
+    later: list = []
+
     async def open_ears():
         from .audio import make_stt, mic_chunks, wav_chunks
+        from .audio.sources import pump
         from .audio.speech import CHUNK_MS, SpeechDetector
 
         os.environ.setdefault("SKYCLAUDE_WHISPER_PROMPT", VOICE_PROMPT)
         ears[0] = stt = ears[0] or make_stt(cfg.stt, cfg)
-        if Listener.detector is None:
+        if Listener.detector is None or not Listener.detector.alive:
             try:
                 Listener.detector = await SpeechDetector().start()
             except (RuntimeError, OSError, asyncio.IncompleteReadError, asyncio.TimeoutError) as exc:
                 session.out(f"no speech detector, loudness decides: {exc}")
         if hasattr(stt, "start"):
-            await stt.start()
-        return stt, wav_chunks(args.voice_file, chunk_ms=CHUNK_MS) if args.voice_file else mic_chunks(chunk_ms=CHUNK_MS)
+            load = asyncio.ensure_future(stt.start())
+            if args.voice_file:
+                await load
+            else:  # listen at once: your first words wait until the model is there
+                load.add_done_callback(no_model)
+        return stt, wav_chunks(args.voice_file, chunk_ms=CHUNK_MS) if args.voice_file else pump(mic_chunks(chunk_ms=CHUNK_MS))
 
     async def voice(on: bool) -> None:
-        """Microphone on or off while SkyClaude runs."""
+        """Microphone on or off while SkyClaude runs. Two quick clicks: the last one counts."""
+        wanted[0] = on
+        async with switch:
+            if wanted[0] == on:
+                await turn(on)
+
+    async def turn(on: bool) -> None:
         if ears[1] is not None:
             ears[1].cancel()
             await asyncio.gather(ears[1], return_exceptions=True)
@@ -1413,6 +1520,8 @@ async def run(args) -> int:
                 session.out(f"error: no voice: {exc}")
                 on = False
             else:
+                if not wanted[0]:  # switched off while the speech model loaded
+                    return await source.aclose()
                 def ended(t) -> None:
                     if not t.cancelled() and t.exception() is not None:
                         session.out(f"error: the microphone stopped: {t.exception()}")

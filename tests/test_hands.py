@@ -12,7 +12,7 @@ from skyclaude.instant import InstantLane
 from skyclaude.linux.names import Item
 from skyclaude.sky import SPOKEN, Listener, enable_commands
 
-LANE = InstantLane(NS(find=lambda _n: None, is_browser=lambda _a: False, usual=lambda _k: None))
+LANE = InstantLane(NS(find=lambda _n: None, find_open=lambda _n: None, is_browser=lambda _a: False, usual=lambda _k: None))
 
 
 @pytest.fixture(autouse=True)

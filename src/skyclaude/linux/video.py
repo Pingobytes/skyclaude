@@ -13,12 +13,13 @@ import os
 import subprocess
 import tempfile
 import threading
+from collections import deque
 import time
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 from ..capture.gate import THUMB, encode_jpeg
 from ..capture.ring import FrameRing
@@ -32,6 +33,7 @@ RING_FPS = 12.0  # how often a changed picture is encoded for the planner
 CHANGE = 6  # gray difference (0..255) of one thumbnail cell that counts as a real screen change
 REGION_CHANGE = 12.0  # the same for a small watched region
 COLOR_TOLERANCE = 60  # per channel
+_CHANGED = [255 if v >= CHANGE else 0 for v in range(256)]
 _NEAR = [255 if v <= 40 else 0 for v in range(256)]
 
 
@@ -107,6 +109,32 @@ class Chase(Reflex):
             return True
 
 
+class Still:
+    """When did the screen change after an action, apart from what moved before it already (a film, an advert)?"""
+
+    def __init__(self, video: "LiveVideo", began: float):
+        self.video, self.n, self.at = video, 0, float("-inf")
+        moving = [m for _n, t, m in list(video.changes) if began - 1.0 <= t < began]
+        self.keep = None
+        if len(moving) >= 4:  # one change is no film
+            both = moving[0]
+            for m in moving[1:]:
+                both = ImageChops.lighter(both, m)
+            self.keep = ImageChops.invert(both.filter(ImageFilter.MaxFilter(3)))
+        self.began = began
+
+    def last(self) -> float:
+        """Monotonic time of the last such change, or -inf."""
+        if self.keep is None:
+            return self.video.changed_at if self.video.changed_at >= self.began else float("-inf")
+        for n, t, mask in list(self.video.changes):
+            if n > self.n:
+                self.n = n
+                if t >= self.began and ImageChops.darker(mask, self.keep).getextrema()[1]:
+                    self.at = t
+        return self.at
+
+
 class LiveVideo:
     name = "live video"
 
@@ -129,19 +157,41 @@ class LiveVideo:
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self.eyes = None  # local text reader (eyes.py), gets the full-size pictures
+        self._gray: dict | None = None
+        self._threads: list[threading.Thread] = []
+        self.changes: deque[tuple[int, float, Image.Image]] = deque(maxlen=200)  # number, time, and which parts of the thumbnail changed
 
     def start(self, timeout: float = 120.0) -> "LiveVideo":
         """Start the stream. The first time, KDE asks which screen to share."""
         self.token.parent.mkdir(parents=True, exist_ok=True)
         self._proc = self._spawn()
-        threading.Thread(target=self._read, name="skyclaude-video", daemon=True).start()
-        threading.Thread(target=self._encode, name="skyclaude-encode", daemon=True).start()
+        self._threads = [threading.Thread(target=self._read, name="skyclaude-video", daemon=True),
+                         threading.Thread(target=self._encode, name="skyclaude-encode", daemon=True)]
+        for t in self._threads:
+            t.start()
         if not self._ready.wait(timeout):
             self.error = self.error or "no answer to the screen-share question"
         if self.error:
             self.stop()
             raise RuntimeError(self.error)
         return self
+
+    def attach(self, eyes) -> None:
+        self.eyes = eyes
+        if eyes is not None and self._gray is not None:
+            eyes.stream(self._gray)
+
+    def restart(self, timeout: float = 20.0) -> "LiveVideo":
+        """After the stream ended, for example because KWin started again or a monitor went away."""
+        self.stop()
+        for t in self._threads:
+            t.join(3)
+        self._new, self._ready, self._stop = threading.Event(), threading.Event(), threading.Event()
+        self.error = self._raw = self._thumb = self._gray = None
+        return self.start(timeout)
+
+    def still(self, began: float) -> Still:
+        return Still(self, began)
 
     asks = True  # the system asks which screen to share
 
@@ -185,8 +235,9 @@ class LiveVideo:
                 self.display = DisplayGeometry(1, s["x"], s["y"], s["width"], s["height"], 1.0)
                 size, n = (s["w"], s["h"]), s["w"] * s["h"] * 3
                 view = memoryview(self._map(n * s["slots"]))
+                self._gray = {"path": self._shm, **s["gray"]}
                 if self.eyes is not None:
-                    self.eyes.stream({"path": self._shm, **s["gray"]})
+                    self.eyes.stream(self._gray)
                 continue
             if "g" in msg:
                 if self.eyes is not None:
@@ -202,7 +253,9 @@ class LiveVideo:
                 self._raw = (bytes(data), t)
             self.frames += 1
             thumb = picture.resize(THUMB, Image.Resampling.BOX, reducing_gap=1.0).convert("L")
-            if self._thumb is None or ImageChops.difference(thumb, self._thumb).getextrema()[1] >= CHANGE:
+            change = ImageChops.difference(thumb, self._thumb) if self._thumb is not None else Image.new("L", THUMB, 255)
+            if change.getextrema()[1] >= CHANGE:
+                self.changes.append((self.frames, t, change.point(_CHANGED)))
                 self._thumb, self.changed_at = thumb, t
             self.size = size
             self.frame_ms = (time.monotonic() - t0) * 1000

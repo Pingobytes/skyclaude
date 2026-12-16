@@ -4,10 +4,12 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 
+DEFAULT_S = 120.0  # so long a default program stays known
 WEAK = {"the", "a", "an", "my", "app", "application", "program", "please", "window"}
 FOLDERS = {"downloads": "DOWNLOAD", "documents": "DOCUMENTS", "pictures": "PICTURES", "music": "MUSIC", "videos": "VIDEOS",
            "desktop": "DESKTOP"}
@@ -24,6 +26,11 @@ SITES = {"youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "ww
          "reddit": "www.reddit.com", "github": "github.com", "netflix": "www.netflix.com", "facebook": "www.facebook.com", "twitter": "x.com",
          "instagram": "www.instagram.com", "wikipedia": "www.wikipedia.org", "amazon": "www.amazon.com", "chatgpt": "chatgpt.com",
          "spotify": "open.spotify.com", "whatsapp": "web.whatsapp.com", "linkedin": "www.linkedin.com", "twitch": "www.twitch.tv"}
+
+
+# "Open up!" is not "Level Up Together", and "kill the music" is not a music player.
+COMMON = set("up down on off in out it this that all open close start stop new old big small together music sound video movie film game games process system apps computer screen "
+             "page web work time life best free good easy quick simple first last next back one two door light lights".split())
 
 
 @dataclass
@@ -79,6 +86,7 @@ class AppIndex:
                 else:
                     seen[f.name] = app
         self.apps = list(seen.values())
+        self._defaults: dict[str, tuple[str, float]] = {}
 
     def find(self, text: str) -> App | None:
         """The one app `text` clearly means, else None (then the model decides)."""
@@ -91,20 +99,27 @@ class AppIndex:
             return usual
         hits = [a for a in self.apps if joined in a.exact] or \
                [a for a in self.apps if joined.replace(" ", "") in {e.replace(" ", "") for e in a.exact}] or \
-               [a for a in self.apps if set(want) <= a.words]
+               [a for a in self.apps if set(want) <= a.words and not set(want) <= COMMON]
         names = {a.name for a in hits}
         return hits[0] if len(names) == 1 else None
 
+    def find_open(self, text: str) -> App | None:
+        """The app to close: only its own name counts, not what kind of program it is."""
+        app, want = self.find(text), words(text)
+        return app if app is not None and (" ".join(want) in app.exact or self.usual(" ".join(want)) is app or set(want) <= set(words(app.name))) else None
 
     def usual(self, name: str) -> App | None:
         """"browser" is the program that opens web pages here."""
         file = NAMED.get(name)
         if file is None and name in DEFAULTS:
-            try:
-                file = subprocess.run(["xdg-mime", "query", "default", DEFAULTS[name]], capture_output=True, text=True, timeout=3,
-                                      check=False).stdout.strip()
-            except (OSError, subprocess.TimeoutExpired):
-                return None
+            kind = DEFAULTS[name]
+            file, t = self._defaults.get(kind, ("", float("-inf")))
+            if time.monotonic() - t > DEFAULT_S:  # xdg-mime needs 12 ms, and one sentence asks several times
+                try:
+                    file = subprocess.run(["xdg-mime", "query", "default", kind], capture_output=True, text=True, timeout=3, check=False).stdout.strip()
+                except (OSError, subprocess.TimeoutExpired):
+                    return None
+                self._defaults[kind] = file, time.monotonic()
         return next((a for a in self.apps if file and Path(a.path).name == file), None)
 
     def is_browser(self, app: App | None) -> bool:

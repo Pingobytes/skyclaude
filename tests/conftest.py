@@ -14,3 +14,11 @@ def socket_dir():
         pytest.skip("this test needs a unix socket")
     with TemporaryDirectory(dir="/tmp") as path:
         yield path
+
+
+@pytest.fixture(autouse=True)
+def screen_is_open(monkeypatch):
+    """The microphone ignores everything while the real screen is locked. The tests must also run then."""
+    from skyclaude import sky
+
+    monkeypatch.setattr(sky.Listener, "locked", staticmethod(lambda: False))

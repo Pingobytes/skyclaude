@@ -35,7 +35,7 @@ def test_whenever_is_parsed_and_checked():
 
 
 def test_only_plain_labels_are_clicked_without_claude():
-    lane = InstantLane(SimpleNamespace(find=lambda _t: None))
+    lane = InstantLane(SimpleNamespace(find=lambda _t: None, find_open=lambda _t: None))
     for text, label in {"click Later": "Later", "tap on the Details button": "Details", "Please press the Save button.": "Save",
                         "click on Network settings": "Network settings"}.items():
         assert lane.split(text)[0][0].command.args["text"] == label, text
@@ -165,7 +165,7 @@ def test_tap_needs_exactly_one_place(desk):
 def test_a_tap_that_fails_goes_to_claude():
     class S:
         ring = SimpleNamespace(newest=lambda: SimpleNamespace(width=1280, height=720))
-        lane, busy, ran = InstantLane(SimpleNamespace(find=lambda _t: None)), False, []
+        lane, busy, ran = InstantLane(SimpleNamespace(find=lambda _t: None, find_open=lambda _t: None)), False, []
 
         async def instant(self, step, _t):
             self.ran.append(step.command.raw)
@@ -187,7 +187,7 @@ def test_invented_speech_is_ignored():
     assert sky.invented("Claude, thank you.", 0.9)
     assert not sky.invented("Claude, open the calculator.", 1.3) and not sky.invented("Claude.", 0.4)
     assert not sky.invented("Claude, what time is it?", 1.8)
-    assert InstantLane(SimpleNamespace(find=lambda t: t)).split(sky.VOICE_PROMPT)[0] == []
+    assert InstantLane(SimpleNamespace(find=lambda t: t, find_open=lambda t: t)).split(sky.VOICE_PROMPT)[0] == []
 
 
 # ---------------------------------------------------------------- the reader itself

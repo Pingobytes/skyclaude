@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import array
 import asyncio
+import shutil
+import time
 import wave
 from pathlib import Path
 from typing import AsyncIterator
@@ -65,18 +67,57 @@ async def wav_chunks(path: str | Path, realtime: bool = True, chunk_ms: int = CH
         yield pcm[i : i + step], rate
 
 
+def at_once(*command: str) -> tuple[str, ...]:
+    """pw-record writes to a pipe in lumps of 4096 bytes: 128 ms of sound, so each word came up to 128 ms late.
+    Without the buffer of the C library it writes every 21 ms."""
+    return ("stdbuf", "-o0", *command) if shutil.which("stdbuf") else command
+
+
 async def _pipewire_chunks(rate: int, chunk_ms: int) -> AsyncIterator[bytes]:
     """Default PipeWire microphone through pw-record (package pipewire-bin)."""
-    proc = await asyncio.create_subprocess_exec(
-        "pw-record", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "-",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    tries, began = 0, 0.0
+    while True:
+        if time.monotonic() - began > 30:
+            tries = 0
+        tries, began = tries + 1, time.monotonic()
+        proc = await asyncio.create_subprocess_exec(
+            *at_once("pw-record", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "-"),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            while True:
+                yield await proc.stdout.readexactly(rate * chunk_ms // 1000 * 2)
+        except asyncio.IncompleteReadError as exc:
+            if tries >= 4:  # PipeWire can restart, or the headset went away: then another microphone is the default
+                raise RuntimeError("the microphone stream stopped (pw-record)") from exc
+        finally:
+            await end(proc)
+        await asyncio.sleep(0.4 * tries)
+
+
+async def pump(chunks: AsyncIterator) -> AsyncIterator:
+    """Reads on while a request runs, so that no word is lost in a full pipe."""
+    queue: asyncio.Queue = asyncio.Queue(maxsize=2000)
+
+    async def read() -> None:
+        try:
+            async for chunk in chunks:
+                await queue.put((chunk, None))
+            await queue.put((None, None))
+        except Exception as exc:
+            await queue.put((None, exc))
+
+    job = asyncio.create_task(read())
     try:
         while True:
-            yield await proc.stdout.readexactly(rate * chunk_ms // 1000 * 2)
-    except asyncio.IncompleteReadError as exc:
-        raise RuntimeError("the microphone stream stopped (pw-record)") from exc
+            chunk, error = await queue.get()
+            if error is not None:
+                raise error
+            if chunk is None:
+                return
+            yield chunk
     finally:
-        await end(proc)
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
 
 
 async def mic_chunks(rate: int = 16000, chunk_ms: int = CHUNK_MS) -> AsyncIterator[tuple[bytes, int]]:
@@ -98,4 +139,7 @@ async def mic_chunks(rate: int = 16000, chunk_ms: int = CHUNK_MS) -> AsyncIterat
     blocksize = rate * chunk_ms // 1000
     with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", blocksize=blocksize, callback=cb):
         while True:
-            yield await q.get(), rate
+            try:
+                yield await asyncio.wait_for(q.get(), 5), rate
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError("the microphone sends no sound any more") from exc

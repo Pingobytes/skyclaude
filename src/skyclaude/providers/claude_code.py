@@ -227,20 +227,26 @@ class Conversation:
         self.provider, self.proc, self.system = provider, proc, system
         self.images = 0  # pictures in the context so far
         self.turns = 0
-        self.busy = False
+        self.busy = self.cut = False
 
     async def say(self, text: str, images: Sequence[Frame] = ()) -> AsyncIterator[str]:
         if self.busy:
             raise ProviderError("the conversation is still answering")
         timing = self.provider.timing = StreamTiming()
-        self.busy, finished = True, False
+        self.busy, self.cut, finished = True, False, False
         self.images += len(images)
         self.turns += 1
         try:
             try:
                 async for part in self._turn(text, images, timing):
                     yield part
-            except NotAccepted:  # it comes before the first word of the first answer
+            except ProviderError as exc:
+                if self.cut and self.alive and "did not answer" not in str(exc):
+                    finished = True
+                    return  # the answer that you took back
+                if not isinstance(exc, NotAccepted):
+                    raise
+                # it comes before the first word of the first answer
                 await end(self.proc)
                 self.proc = await self.provider._spawn(self.system)
                 async for part in self._turn(text, images, timing):
@@ -260,6 +266,17 @@ class Conversation:
             pass
         async for part in self.provider._read(self.proc, timing):
             yield part
+
+    def interrupt(self) -> bool:
+        """End the running answer now. The conversation stays usable, as after Esc in Claude Code."""
+        if not self.busy or self.cut or self.proc.returncode is not None:
+            return False
+        self.cut = True
+        try:
+            self.proc.stdin.write(json.dumps({"type": "control_request", "request_id": f"cut{self.turns}", "request": {"subtype": "interrupt"}}).encode() + b"\n")
+        except (OSError, RuntimeError):
+            return False
+        return True
 
     @property
     def alive(self) -> bool:

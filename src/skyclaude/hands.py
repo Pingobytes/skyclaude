@@ -74,7 +74,7 @@ KEYS: list[tuple[str, str, str]] = [
     (r"(?:show|open)(?: me)? (?:my |the )?clipboard(?: history)?|clipboard history", "press cmd+v", ""),
     (r"(?:show|open)(?: me)? (?:the )?emojis?(?: (?:picker|menu|list|window|keyboard))?", "press cmd+.", ""),
 ]
-WINDOWS = {"minimize": r"minimi[sz]e", "maximize": r"maximi[sz]e", "fullscreen": r"(?:go )?full ?screen", "close": r"close window"}
+WINDOWS = {"minimize": r"minimi[sz]e|hide (?:this|it|this window|the window)", "maximize": r"maximi[sz]e", "fullscreen": r"(?:go )?full ?screen|(?:exit|leave|end|close|quit) full ?screen", "close": r"close window"}
 DO: list[tuple[str, dict]] = [
     (r"(?:left )?click(?: (?:here|now|the mouse))?", {"do": "here", "button": "left", "count": 1}),
     (r"double[ -]?click(?: here)?", {"do": "here", "button": "left", "count": 2}),
@@ -86,7 +86,7 @@ DO: list[tuple[str, dict]] = [
     (r"(?:scratch|strike) that|(?:delete|remove|erase) what (?:you|i) (?:just )?(?:typed|wrote|said)", {"do": "scratch"}),
     (r"(?:start|begin) (?:the )?(?:dictation|dictating|typing(?: what i say| everything i say)?)|(?:(?:turn|switch) on )?dictation(?: mode)?(?: on)?|type (?:what|everything|whatever) i say|take (?:a )?dictation", {"do": "dictate"}),
     (r"(?:stop|end|finish|quit|exit) (?:the )?(?:dictation|dictating|typing)(?: mode)?|(?:turn|switch) off dictation|dictation off", {"do": "dictate-off"}),
-    (r"stop listening(?: to me)?|go to sleep|(?:don'?t|do not) listen(?: to me)?", {"do": "mic-off"}),
+    (r"stop listening(?: to me)?|(?:don'?t|do not) listen(?: to me)?", {"do": "mic-off"}),
     (r"what can (?:i|you) (?:say|do)(?: here)?|(?:show|tell)(?: me)? (?:the |all the |your )?(?:voice )?commands|help(?: me)?", {"do": "help"}),
     (r"(?:cancel|stop|delete|remove|turn off|clear|end) (?:(?:the|my|that|this|all|all my|all the) )?(?:timers?|alarms?|reminders?|countdown)", {"do": "timers-off"}),
     (r"how (?:much time|long|much)(?: (?:is|do i have|have i got|does|until))*(?: (?:left|remaining|still))*(?: (?:on|for|of|in))?(?: (?:the|my) (?:timer|alarm|countdown|reminder))(?: (?:left|remaining|to go|have left|still run|have|goes off|rings))*|how much time is left|when does (?:the|my) (?:timer|alarm|countdown) (?:go off|end|ring|finish)", {"do": "timers"}),
@@ -97,15 +97,15 @@ DO: list[tuple[str, dict]] = [
     (r"(?:(?:turn|switch) (?P<a>on|off) (?:the )?bluetooth|(?:turn|switch) (?:the |my )?bluetooth (?P<b>on|off)|(?P<c>enable|disable) (?:the )?bluetooth)", {"do": "bluetooth"}),
     (r"(?:(?:turn|switch) (?P<a>on|off) (?:the )?(?:do not disturb|don'?t disturb)|(?:do not disturb|don'?t disturb)(?: mode)?(?: (?P<b>on|off))?|(?P<c>enable|disable) (?:the )?(?:do not disturb|don'?t disturb)(?: mode)?)|(?P<d>mute|silence|unmute) (?:all |my |the )?notifications", {"do": "quiet"}),
 ]
-TELL = re.compile(r"(?:tell|let|notify|warn|alert) me (?:know )?(?:when|as soon as|once) (?:(?:it|the (?:screen|page|window|site)) (?:says|shows|reads)|you see|the (?:text|words?|button|label|message)) (?:the (?:text|words?) )?[\"“']?(?P<t>[\w%:,.!' -]{2,58}?)[\"”']?(?: (?:appears?|shows up|comes up|pops up|is (?:there|visible|on the screen)|on the screen))?", re.I)
+TELL = re.compile(r"(?:tell|let|notify|warn|alert) me (?:know )?(?:when|as soon as|once) (?:(?:it|the (?:screen|page|window|site)) (?:says|shows|reads)|you see|the (?:text|words?)|the (?:button|label)(?=.* (?:appears?|shows up|comes up|pops up)$)) (?:the (?:text|words?) )?(?!(?:him|her|them|me|us|it|that|this|someone|somebody|something|anyone)\b)[\"“']?(?P<t>[\w%:,.!' -]{2,58}?)[\"”']?(?: (?:appears?|shows up|comes up|pops up|is (?:there|visible|on the screen)|on the screen))?", re.I)
 AGAIN = re.compile(rf"(?:(?:do|say) (?:that|it) )?(?:again|once more|one more time)|(?:repeat|redo) (?:that|it|the last (?:one|step|command))(?: (?:{N} times|(?P<twice>twice)))?|do (?:that|it) (?:{N.replace('<n>', '<m>')} times|(?P<twice2>twice))", re.I)
 MORE = re.compile(r"(?:(?:and )?(?:a|just a) (?:little|little bit|tiny bit|bit) more|(?:some |even )?more|further|a bit further)", re.I)
 TAB = re.compile(rf"(?:(?:go|switch|jump|change) to |show |open )?(?:(?:the )?tab (?:number )?{N}|(?:the )?(?P<o>{'|'.join(ORDER)}) tab)", re.I)
 FIND = re.compile(r"(?:find|search(?: for)?|look for|highlight) [\"“']?(?P<t>.{2,60}?)[\"”']? (?:on|in) (?:this|the|that) (?:page|document|file|text|pdf|article|website|site)", re.I)
 ON = re.compile(r"(?P<kind>double|right|middle)[ -]?click(?: on)? (?:the )?[\"“']?(?P<t>[^\"“”]{2,60}?)[\"”']?(?: (?:button|link|tab|icon|file|folder))?", re.I)
-PICK = re.compile(rf"(?:(?P<kind>double|right|middle)[ -]?click (?:on )?|(?P<plain>click|tap|press|choose|pick|open|select|take)(?: on)? )?(?:the )?(?:number )?{N}", re.I)
+PICK = re.compile(rf"(?:(?P<kind>double|right|middle)[ -]?click (?:on )?|(?P<plain>click|tap|press|choose|pick|open|select)(?: on)? )?(?:the )?(?:number )?{N}", re.I)
 HIDE = re.compile(r"(?:hide|clear|remove|close|no)(?: the)? (?:numbers|labels|grid)|(?:numbers|labels|grid) off|never ?mind|cancel", re.I)
-SCROLL = re.compile(r"scroll (?P<d>down|up|left|right)(?: (?P<a>a (?:little|tiny|bit|little bit|tiny bit)|slightly|a lot|far|much))?(?: more| further)?", re.I)
+SCROLL = re.compile(r"scroll (?:back )?(?P<d>down|up|left|right)(?: (?P<a>a (?:little|tiny|bit|little bit|tiny bit)|slightly|a lot|far|much))?(?: more| further)?", re.I)
 MODS = {"control": "ctrl", "ctrl": "ctrl", "shift": "shift", "alt": "alt", "alternate": "alt", "option": "alt", "windows": "cmd", "super": "cmd", "meta": "cmd", "command": "cmd"}
 NAMES = {"enter": "return", "return": "return", "space": "space", "spacebar": "space", "space bar": "space", "escape": "escape", "tab": "tab", "delete": "del", "backspace": "backspace",
          "home": "home", "end": "end", "page up": "pageup", "page down": "pagedown", "plus": "=", "minus": "-", "equals": "=", "period": ".", "comma": ",", "slash": "/",
@@ -115,6 +115,8 @@ MOVES = {"up", "down", "left", "right", "home", "end", "pageup", "pagedown", "ta
 HARMLESS = {"c", "v", "x", "z", "y", "a", "f", "l", "t", "n", "s", "b", "i", "u", "=", "-", "0", "tab", *MOVES}
 MAX_TIMES = 30
 HOLD_S = 45.0  # so long "again" and "scratch that" refer to the last step
+SHOW_S = 60.0  # so long the app shows the numbers
+TELL_S = 30 * 60.0  # "tell me when" reads each change of the screen, so it must end
 HELP = ('Try: "show numbers", then a number. "Click", "scroll down", "start scrolling", "again". "Open Chrome", "next tab", "find budget on this page". '
         '"Start dictation", "new line", "scratch that". "Volume up", "set a timer for five minutes". For all else, say what you want and Claude does it.')
 
@@ -241,7 +243,17 @@ def repeatable(cmd: Command) -> bool:
         return cmd.args["do"] in {"keys", "tab", "desktop"} and "ctrl+w" not in cmd.raw
     if cmd.verb == "system":
         return cmd.args["what"] in {"volume", "brightness", "media"}
-    return cmd.verb == "scroll" or cmd.verb == "press" and not {"return", "space"} & set(cmd.args["keys"]) and cmd.args["keys"] != ["control", "w"]
+    return cmd.verb == "scroll" or cmd.verb == "press" and quiet_keys(cmd.args["keys"])
+
+
+def quiet_keys(keys: list[str]) -> bool:
+    """They only move, select, copy or undo."""
+    mods, main = {k for k in keys if k in {"control", "shift", "option", "command"}}, [k for k in keys if k not in {"control", "shift", "option", "command"}]
+    if len(main) != 1:
+        return False
+    name = main[0]
+    return name in MOVES and mods <= {"shift", "control"} or mods == {"control"} and name in HARMLESS or mods == {"control", "shift"} and name == "z" \
+        or mods == {"option"} and name in {"left", "right", "tab"} or not mods and name in {"f5", "f11", "f3"}
 
 
 BROWSER = re.compile(r"chrom|firefox|brave|edge|vivaldi|opera|librewolf|\bzen\b|floorp|browser", re.I)
@@ -255,6 +267,8 @@ class Hands:
         self.marks: list = []
         self.grid: tuple[float, float, float, float] | None = None
         self.window = ""  # of the numbers
+        self.shown = 0.0  # when the numbers or the grid came
+        self.told: list = []  # rules of "tell me when"
         self.rolling: asyncio.Task | None = None
         self.notch_s = 0.3
         self.dictating = False
@@ -265,6 +279,8 @@ class Hands:
     def state(self) -> State:
         fresh = self.last is not None and time.monotonic() - self.last[1] < HOLD_S
         raw = self.last[0].raw if fresh else ""
+        if (self.marks or self.grid is not None) and time.monotonic() - self.shown > SHOW_S:
+            self.marks, self.grid = [], None  # the app took them away
         return State(marks=len(self.marks), grid=self.grid is not None, rolling=self.rolling is not None and not self.rolling.done(),
                      dictating=self.dictating, again=fresh, more=bool(re.match(r"scroll |system (?:volume|brightness) (?:up|down)|press control\+[=-]$|press ctrl\+[=-]$", raw)))
 
@@ -285,6 +301,7 @@ class Hands:
     def forget(self) -> None:
         """Claude works now: "again" means its work."""
         self.last = None
+        self.hide()
 
     def stop(self) -> bool:
         """"stop": True if there was something to stop."""
@@ -293,6 +310,9 @@ class Hands:
             self.rolling.cancel()
         self.dictating = False
         self.hide()
+        if self.told:
+            self.s.video.eyes.disarm(*self.told)
+            self.told = []
         return was
 
     @staticmethod
@@ -379,10 +399,12 @@ class Hands:
             b.move_to(*before)  # a menu of the right button stays under the pointer
         self.s.executor.last_action = (time.monotonic(), time.monotonic())
 
-    async def _allowed(self, item, x: float, y: float, button: str, said: str) -> None:
+    async def _allowed(self, item, x: float, y: float, button: str, said: str, named: str = "") -> None:
         """The user looks at it and says "click". Only what could be serious, or is unknown, gets the check."""
-        names = self.s.names
-        if button != "left" or item is not None and (plain(item, names.place) or item.name and not GRAVE.search(item.name) and not RISKY.search(item.name)):
+        from .instant import harmless
+
+        name = item.name if item is not None else named
+        if button == "right" or item is not None and plain(item, self.s.names.place) or button != "middle" and name and not GRAVE.search(name) and harmless([name]):
             return
         frame = self.s.ring.newest()
         d = frame.display
@@ -424,11 +446,12 @@ class Hands:
                 raise RuntimeError(f"{len(found)} places with the text {a['text']!r}")
             x, y, w, h = found[0]
             at = ex._global(x + w / 2, y + h / 2)
-        await self._allowed(there[0] if len(there) == 1 else None, *at, a["button"] if a["button"] != "left" or a["count"] == 1 else "double", f"double click {a['text']}")
+        await self._allowed(there[0] if len(there) == 1 else None, *at, a["button"], f"double click {a['text']}", a["text"])
         self._click(*at, a["button"], a["count"])
 
     # ------------------------------------------------------------------ numbers
     def _draw(self, marks: list) -> None:
+        self.shown = time.monotonic()
         print("@marks " + json.dumps(marks), flush=True)
         if marks:
             pid = int(os.environ["SKYCLAUDE_APP"])
@@ -549,8 +572,8 @@ class Hands:
             self.dictating = False
             raise Told("The dictation is off: no text field has the keyboard.")
         same = len(os.path.commonprefix([before, text]))
-        if same < len(before) and not simple(before[same:]):
-            return before
+        if same < len(before) and (not simple(before[same:]) or self.typed is None or self.s.monitor.hands_off_for() < time.monotonic() - self.typed[2]):
+            return before  # you clicked or typed since then: Backspace could delete something else
         await asyncio.to_thread(self._back, len(before) - same)
         if text[same:]:
             await self._write(text[same:])
@@ -622,7 +645,10 @@ class Hands:
         old = set(eyes.rules)
         await ex._whenever(cmd, None)
         for n in set(eyes.rules) - old:
-            eyes.rules[n].once = True
+            rule = eyes.rules[n]
+            rule.once = True
+            self.told.append(rule)
+            asyncio.get_running_loop().call_later(TELL_S, lambda r=rule: r.id in eyes.rules and eyes.disarm(r))
         return f"I tell you when {a['text']!r} appears."
 
 

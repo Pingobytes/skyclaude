@@ -35,7 +35,7 @@ from .learned import IGNORE, Memory, shape
 from .linux.names import same_name
 from .safety.gate import Verdict
 from . import everyday
-from .safety.plain import DELICATE, named, plain, under
+from .safety.plain import DELICATE, HARMLESS, SYSTEM_WINDOWS, named, plain, under
 from .sky import NOT_FOR_ME, Session, SkyBrain, notify, settle, tell, window_list
 from .types import Frame
 
@@ -143,14 +143,28 @@ class LiveBrain(SkyBrain):
         found = self.memory.recall(self.request) if self.memory is not None and not self.cfg.dry_run else None
         if found is None:
             return
-        if w.hold is not None:
-            await w.hold.wait()
-            if w.withdrawn:
-                return
         key, steps = found
+        # All checks start now, also while you still talk. They run at the same time.
+        before, ran, checks = self.ring.newest(), [], []
+        for cmd, _app in steps:
+            later = f"\nThe picture is older than these actions. They run before the next action: {'; '.join(ran)}" if ran else ""
+            checks.append(asyncio.create_task(self._assess(cmd, before, f"Task: {w.text}{later}", known=True)))
+            ran.append(cmd.raw)
+        try:
+            if w.hold is not None:
+                await w.hold.wait()
+                if w.withdrawn:
+                    return
+            await self._remembered(w, key, steps, checks)
+        finally:
+            for c in checks:
+                c.cancel()
+            await asyncio.gather(*checks, return_exceptions=True)
+
+    async def _remembered(self, w: Words, key: str, steps: list, checks: list) -> None:
         self.recipe, self.state, self.task = key, "work", w.text
         began, n = time.monotonic(), 0
-        for cmd, app in steps:
+        for (cmd, app), check in zip(steps, checks):
             frame = self.ring.newest()
             error = ""
             if app and cmd.verb in {"type", "press", "tap"} and not await self._has_keyboard(app):
@@ -158,7 +172,7 @@ class LiveBrain(SkyBrain):
             elif self.interrupted.is_set() or self.killswitch.stopped or w.withdrawn:
                 error = "stopped"
             else:
-                verdict = await self.gate.finalize(cmd, await self._assess(cmd, frame, f"Task: {w.text}", known=True))
+                verdict = await self.gate.finalize(cmd, await check)
                 if verdict.action == "deny":
                     error = verdict.reason
                 elif self.interrupted.is_set():
@@ -198,8 +212,13 @@ class LiveBrain(SkyBrain):
         if await self._settings_page(w, began) or not self.guess.possible(w.text):
             return
         found, last_names = None, None
+        ready = None
+        if not fresh and self._reading is not None:  # it began with your words
+            await asyncio.wait([self._reading], timeout=0.5)
+            if self._reading.done() and self.names.window and self.names.window == await asyncio.to_thread(kwin.active_id):
+                ready = self.names.items
         while True:
-            items = await asyncio.to_thread(self._items_of, opening if fresh else None)
+            items = ready or await asyncio.to_thread(self._items_of, opening if fresh else None)
             found = self.guess.step(w.text, items) if items else None
             if found or not fresh or time.monotonic() - began > self.OPENING_S or self.interrupted.is_set() or w.withdrawn:
                 break
@@ -208,9 +227,11 @@ class LiveBrain(SkyBrain):
                 break  # the window is complete and nothing fits
             last_names = now
             await asyncio.sleep(0.04)
+        if found is None:
+            return  # Claude can look now, also if you still talk
         if w.hold is not None:
             await w.hold.wait()
-        if found is None or w.withdrawn or self.interrupted.is_set() or self.killswitch.stopped or self.inbox != [w]:
+        if w.withdrawn or self.interrupted.is_set() or self.killswitch.stopped or self.inbox != [w]:
             return
         item, sure = found
         if not await asyncio.to_thread(self._click_item, item):
@@ -343,7 +364,11 @@ class LiveBrain(SkyBrain):
             if w.hold is not None and not w.hold.is_set() and not w.withdrawn:
                 w.withdrawn = found = True
                 w.hold.set()
+                if w is self.current and self.talk is not None and hasattr(self.talk, "interrupt"):
+                    self.talk.interrupt()  # nothing of this answer may run: do not wait for its end
         self.inbox = [w for w in self.inbox if not w.withdrawn]
+        if found and not self.inbox and self.state == "idle":
+            self._finish("withdrawn", "")  # Claude did not see these words
         return found
 
     current: Words | None = None
@@ -491,8 +516,8 @@ class LiveBrain(SkyBrain):
                 if self.names is not None:
                     if self._reading is not None and not self._reading.done():
                         await asyncio.wait([self._reading], timeout=0.08)
-                    # Never wait longer: the newest list, and read a new one for the next look.
-                    if self.names.items and self.names.window == self.active:
+                    # Never wait longer. A list from before the last action is wrong: a switch that is on now would stand there as off.
+                    if self._current_names():
                         text = self._buttons()
                         if text != self.buttons:
                             self.buttons = text
@@ -517,10 +542,44 @@ class LiveBrain(SkyBrain):
             lines.append("Dry run: commands are only noted, the screen does not react. Assume that they worked. End with done.")
         return "\n".join(lines)
 
+    def _current_names(self) -> bool:
+        """From this window, and not from before the last action of the earlier looks. If an action of
+        this reply changes the place of a later click, see _other_button."""
+        names = self.names
+        return bool(names is not None and names.items and self.active and names.window == self.active and names.t >= self.names_since)
+
+    names_since = float("-inf")
+    judged: dict[int, tuple[str, str] | None] = {}  # command -> the button that the decision was about
+
+    async def _settle(self) -> None:
+        """Wait until the screen is still, and read the names of its buttons in that time."""
+        if self.cfg.dry_run or self._last_dispatch_t is None:
+            return
+        still = asyncio.ensure_future(asyncio.sleep(0) if self.last_verb == "settle" else super()._settle())  # Claude waited already
+        began = float("-inf")
+        try:
+            while self.names is not None and not still.done():
+                if self.video.changed_at > began and self.video.quiet_for() >= 0.04 and not self.names._lock.locked():
+                    began = time.monotonic()
+                    self._read_names()
+                await asyncio.sleep(0.01)
+            await still
+            if self.video.changed_at > began:
+                self._read_names()  # the next look waits a moment for it
+        finally:
+            still.cancel()
+
+    last_verb = ""
     reported = 0
 
     async def _look(self) -> None:
         self.current, began = None, time.monotonic()
+        while getattr(self.video, "error", None) and not self.interrupted.is_set():  # never act on an old picture
+            if time.monotonic() - began > 15:
+                self._finish("error", "I cannot see the screen")
+                self.inbox.clear()
+                return
+            await asyncio.sleep(0.05)
         talk = await self._conversation()
         self.sent_change = self.video.changed_at
         frame = self.ring.newest()
@@ -530,11 +589,15 @@ class LiveBrain(SkyBrain):
             self.active = await asyncio.to_thread(kwin.active_id)
         except Exception:
             self.active = ""
+        self.judged = {}
+        self.names_since = last[0] if (last := self.executor.last_action) is not None else float("-inf")
         zooms, self.extra_images = self.extra_images, []
         pictures = ([strip[0]] if strip else []) + zooms + [frame]
         text = await self._news(frame, strip[1] if strip else "")
         if zooms:
             text += f"\nBefore the last picture: {len(zooms)} zoomed picture(s) from inspect. Never take coordinates from them."
+        if self.state == "idle" and not self.inbox:
+            return  # you took the words back
         self.reported = len(self.confirmed)
         self.before = self.state
         words, self.inbox = self.inbox, []
@@ -565,6 +628,10 @@ class LiveBrain(SkyBrain):
                     self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
                     self.print(f"  skipped: {why}")
                     continue
+                if acted and "x" in cmd.args and cmd.verb in {"click", "double", "choose"} and await self._other_button(cmd, frame):
+                    assessment.cancel()  # it was for another button at this place
+                    assessment = asyncio.create_task(self._assess(cmd, self.ring.newest(), f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"))
+                    assessments.append(assessment)
                 if cmd.verb in MUTATING:
                     acted += 1
                 await self._dispatch(cmd, timing, frame, assessment)
@@ -634,6 +701,9 @@ class LiveBrain(SkyBrain):
                 self._finish("withdrawn", "")
             return
         summary = self._done_summary
+        if summary is not None and self.inbox:  # a new request came during the check: go on with it
+            self.unseen_done, self.state = False, "work"
+            return
         if summary is not None and not skipped:
             if acted and not self.cfg.dry_run and not self.unseen_done:
                 self.print(f"done, checking: {summary}")
@@ -687,7 +757,7 @@ class LiveBrain(SkyBrain):
         try:
             await super()._dispatch(cmd, timing, frame, assessment)
         finally:
-            self.running = ""
+            self.running, self.last_verb = "", cmd.verb
         if cmd.verb in IGNORE:
             return
         if self.guessed is not None and cmd.verb in MUTATING:
@@ -704,7 +774,14 @@ class LiveBrain(SkyBrain):
         if cmd.verb == "tap" and harmless(cmd.args["texts"]) and (known or all(
                 re.search(rf"(?<!\w){re.escape(t.lower())}(?!\w)", self.task.lower()) for t in cmd.args["texts"])):
             return Verdict("allow", "", 0.0, 0.0, "the user named these buttons" if not known else "worked before")
-        if cmd.verb in {"click", "double", "tap", "choose"} and await self._plain(cmd, frame):
+        if cmd.verb in {"click", "double", "tap", "choose"}:
+            clear = await self._plain(cmd, frame)
+            if "x" in cmd.args and self._current_names():  # no wait in between: the same names
+                item = under(self.names.items, *Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
+                self.judged[id(cmd)] = item and (item.role, item.name)
+        else:
+            clear = False
+        if clear:
             return Verdict("allow", "", 0.0, 0.0, "known harmless")
         what = self._named_item(cmd, frame) if cmd.verb in {"click", "double"} else None
         if what is not None:  # "click 281 459" says little; the name of the button says what it does
@@ -714,11 +791,28 @@ class LiveBrain(SkyBrain):
         elif cmd.verb == "tap" and self.names is not None and self.names.window == self.active and self.names.items \
                 and all(named(t, self.task, self.names.place) for t in cmd.args["texts"]):
             return Verdict("allow", "", 0.0, 0.0, "the user asked for these buttons")
+        elif cmd.verb == "tap" and self.names is not None and self.names.window == self.active and not SYSTEM_WINDOWS.search(self.names.place) \
+                and all(HARMLESS.fullmatch(t.strip()) and len(t) > 1 for t in cmd.args["texts"]):
+            return Verdict("allow", "", 0.0, 0.0, "known harmless")  # a tab of a web page has often no name in the list
         return await self.gate.assess(cmd, frame, context)
+
+    async def _other_button(self, cmd, frame: Frame) -> bool:
+        """An action of the same reply changed this place: "Next" can be "Pay now" now."""
+        if not await asyncio.to_thread(self._changed_at, cmd.args["x"], cmd.args["y"], frame):
+            return False
+        at = Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"])
+        names, was = self.names, self.judged.get(id(cmd))  # not the names of now: they can be newer than the decision
+        if names is not None:
+            await asyncio.to_thread(names.read)
+            self.active = names.window or self.active
+            now = under(names.items, *at)
+            if was is not None and now is not None and was == (now.role, now.name):
+                return False
+        return True
 
     def _named_item(self, cmd, frame: Frame):
         names = self.names
-        if names is None or not self.active or names.window != self.active or not names.items:
+        if not self._current_names():
             return None
         item = under(names.items, *Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
         return item if item is not None and item.name else None
@@ -730,7 +824,7 @@ class LiveBrain(SkyBrain):
             return False
         if self._reading is not None and not self._reading.done():
             await asyncio.wait([self._reading], timeout=0.3)
-        if names.window != self.active or not names.items:
+        if not self._current_names():
             return False
         if cmd.verb == "tap":
             hits = [[i for i in names.items if same_name(i.name, t)] for t in cmd.args["texts"]]
@@ -801,19 +895,13 @@ class LiveSession(Session):
         super().__init__(cfg, **kw)
 
     async def start(self) -> None:
-        try:
-            from .linux.eyes import Eyes
-
-            self.eyes = await asyncio.to_thread(Eyes().start, 25.0 if IS_WINDOWS else 10.0)
-        except (RuntimeError, OSError) as exc:
-            self.eyes = None
-            self.out(str(exc))
         cfg = self.cfg
-        _, self.names, guess = await asyncio.gather(super().start(), asyncio.to_thread(self._start_names), asyncio.to_thread(self._start_guess),
-                                                    return_exceptions=True)
+        _, self.names, guess, self.eyes = await asyncio.gather(
+            super().start(), asyncio.to_thread(self._start_names), asyncio.to_thread(self._start_guess), asyncio.to_thread(self._start_eyes), return_exceptions=True)
+        self.names, guess, self.eyes = (None if isinstance(x, BaseException) else x for x in (self.names, guess, self.eyes))
         if isinstance(_, BaseException):
             raise _
-        self.names, guess = (None if isinstance(x, BaseException) else x for x in (self.names, guess))
+        self.video.attach(self.eyes)
         self.executor.names = self.names
         self.executor.pages = await asyncio.to_thread(settings.pages, Path(cfg.data_dir).expanduser() / "settings-pages.json")
         if guess is not None:
@@ -838,6 +926,52 @@ class LiveSession(Session):
         if self.eyes is not None:
             self.eyes.on_stop = lambda why: loop.call_soon_threadsafe(self.brain.eyes_stopped, why)
         self.loop = asyncio.create_task(self.brain.live())
+        self._doctor = asyncio.create_task(self._keep_well())
+
+    async def _keep_well(self) -> None:
+        """Parts that died start again: the video (KWin restarted, a monitor went away) and the text reader."""
+        bounds, tries, next_try = None, 0, 0.0
+        while True:
+            await asyncio.sleep(1.0 if self.video.error else 3.0)
+            try:
+                now = await asyncio.to_thread(kwin.desktop_bounds) if not IS_WINDOWS else None
+            except Exception:
+                continue  # KWin is busy or starts again
+            moved, bounds = bounds is not None and now != bounds, now
+            if (moved or self.video.error) and time.monotonic() >= next_try and tries < 8:
+                tries, next_try = tries + 1, time.monotonic() + min(30, 2 ** tries)
+                self._log_out("the monitors changed" if moved else "the screen video stopped, it starts again")
+                try:
+                    await asyncio.to_thread(self.video.restart)
+                    if moved and self.live:  # the pointer device knows the size of the desktop
+                        old, new = self.backend, await asyncio.to_thread(self._input)
+                        self.backend = self.executor.backend = new
+                        old.close()
+                    tries = 0
+                except Exception as exc:
+                    self._log_out(f"no screen video: {str(exc)[:120]}")
+                    if tries == 8:
+                        self.out("error: SkyClaude cannot see the screen any more. Please quit it and start it again.")
+            if self.eyes is not None and self.eyes.error and not self.video.error and time.monotonic() >= next_try:
+                next_try = time.monotonic() + 20
+                old = self.eyes
+                eyes = await asyncio.to_thread(self._start_eyes)
+                if eyes is not None:
+                    eyes.on_stop, self.eyes = old.on_stop, eyes
+                    self.video.attach(eyes)
+
+    def _log_out(self, text: str) -> None:
+        self.tele.event("repair", what=text)
+        self.out(text)
+
+    def _start_eyes(self):
+        from .linux.eyes import Eyes
+
+        try:
+            return Eyes().start(25.0 if IS_WINDOWS else 10.0)
+        except (RuntimeError, OSError) as exc:
+            self.out(str(exc))
+            return None
 
     names = None
 
@@ -845,8 +979,23 @@ class LiveSession(Session):
         names = self.brain.names if self.brain else None
         if names is None:
             return False
-        await asyncio.to_thread(names.read)
+        (asked, t), self._asked_focus = self._asked_focus, (None, 0.0)
+        try:
+            if asked is not None and time.monotonic() - t < 0.6 and self.monitor.hands_off_for() > time.monotonic() - t:
+                await asked
+                if names.window and names.window == await asyncio.to_thread(kwin.active_id):
+                    return getattr(names, "focus", "") == "text"
+            await asyncio.to_thread(names.read)
+        except Exception as exc:
+            self.out(f"the text field is not known: {str(exc)[:100]}")
+            return False
         return getattr(names, "focus", "") == "text"
+
+    _asked_focus: tuple[asyncio.Future | None, float] = (None, 0.0)
+
+    def ask_focus(self) -> None:
+        if self.brain is not None and self.brain.names is not None:
+            self._asked_focus = asyncio.ensure_future(asyncio.to_thread(self.brain.names.read)), time.monotonic()
 
     def _start_names(self):
         try:
@@ -908,6 +1057,10 @@ class LiveSession(Session):
             self.executor.release_all()
 
     async def stop(self) -> None:
+        doctor = getattr(self, "_doctor", None)
+        if doctor is not None:
+            doctor.cancel()
+            await asyncio.gather(doctor, return_exceptions=True)
         loop = getattr(self, "loop", None)
         if loop is not None:
             self.brain.stop_job()

@@ -315,8 +315,11 @@ class App(QtWidgets.QWidget):
         menu.exec(at)
 
     def tell_place(self):
-        c = self.orb.geometry().center()
-        self.say(f"@button {c.x()} {c.y()} {SIZE}")
+        c, ratio = self.orb.geometry().center(), 1.0
+        if WINDOWS and (screen := self.orb.screen()) is not None:  # SkyClaude counts real pixels there
+            g, ratio = screen.geometry(), screen.devicePixelRatio()
+            c = QtCore.QPoint(round(g.x() + (c.x() - g.x()) * ratio), round(g.y() + (c.y() - g.y()) * ratio))
+        self.say(f"@button {c.x()} {c.y()} {round(SIZE * ratio)}")
 
     def open_window(self):
         area = (self.orb.screen() or QtGui.QGuiApplication.primaryScreen()).availableGeometry()
@@ -452,6 +455,8 @@ class App(QtWidgets.QWidget):
             elif said.startswith("stopped the task"):
                 self.status.setText("Stopped. Ready for the next request.")
                 self.bubble.say("Stopped.", 3)
+            elif said.startswith("done, checking: "):  # you see the result now; a last look follows
+                self.bubble.say("✓ " + said[16:], 5)
             elif said.startswith('say: "'):
                 self.bubble.say(said[6:-1], 10)
             elif m := RESULT.match(said):

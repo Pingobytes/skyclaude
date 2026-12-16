@@ -17,9 +17,12 @@ SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*[,;]\s+|(?<=[a-
 POLITE = re.compile(r"^(?:(?:oh|ah|hey|hi|um+|uh+|so|well|and|also|then|alright|all right|please|can you|could you|would you|just|now|okay|ok|i want you to|i need you to|i'd like you to|go ahead and)\b[,\s]*)+|[\s,]*\b(?:please|for me|real quick|quickly|now|again please)\b[.!?]*$|[.!?,\s]+$", re.I)
 # "Close it when the download is done", "mute it, but not Spotify": the rest changes the first part.
 CONDITION = re.compile(r"^(?:but|except|only|unless|until|till|when|whenever|if|once|while|as soon as|before|after(?! that\b)|"
-                       r"in (?:a|an|half|about|\d+|[a-z]+) (?:few )?(?:seconds?|minutes?|hours?)|at \d)\b", re.I)
+                       r"in (?:a|an|half|about|\d+|[a-z]+) (?:few )?(?:seconds?|minutes?|hours?)|at \d|"
+                       r"no|not|nope|wait|actually|or|sorry|i mean(?:t)?|don'?t|do not|keep it)\b", re.I)
 NEW = re.compile(r"^(?:(?:a|an|another|the)\s+)?(?:(?:brand )?new|another|fresh)\s+|\s+window$", re.I)
-OPEN = re.compile(r"^(?:open|launch|start|run|go to|show|bring up|pull up|fire up)(?: up)?(?: me)?\s+(.+)$", re.I)
+OPEN = re.compile(r"^(?:(?:i (?:want|need) to|i'd like to|i wanna|let'?s|let me) (?=open|launch|go to)|(?=\w))(?:open|launch|start|run|go to|take me to|show|bring up|pull up|fire up)(?: up)?(?: me)?\s+(.+)$", re.I)
+PLAY_ON = re.compile(r"play\s+(?P<q>(?!(?:it|this|that|something|the (?:video|song|next|last))\b).+?)\s+on\s+youtube", re.I)
+PRONOUN = re.compile(r"(?:it|this|that|these|those|them|him|her|me|us|you|there|here|up|is|was|has|had|says|said|will|would|can|does|did|'s)\b", re.I)
 FIXED = {
     "new tab": "press ctrl+t", "open a new tab": "press ctrl+t", "go back": "press alt+left",
     "go forward": "press alt+right", "next window": "press alt+tab", "switch window": "press alt+tab",
@@ -39,6 +42,7 @@ WINDOW = [
     (re.compile(r"^(?:put|move|bring|send)\s+(.+?)\s+(?:on |to |onto )(?:the |my )?(?:other|second|next) "
                 r"(?:screen|display|monitor)$", re.I), "other-screen"),
     (re.compile(r"^(?:switch to|focus(?: on)?|bring up|go back to)\s+(.+)$", re.I), "focus"),
+    (re.compile(r"^bring\s+(.+?)\s+to the front$", re.I), "focus"),
 ]
 CLICK = [  # "press" alone can mean a key: then the word "button" must be there
     re.compile(r"^(?:click|tap)(?: on)?\s+(?:the\s+)?[\"']?(.+?)[\"']?(?:\s+(?:button|link|tab|label))?$", re.I),
@@ -48,8 +52,12 @@ VAGUE = re.compile(r"\b(?:it|this|that|these|those|them|here|there|first|second|
                    r"left|right|top|bottom|icon|picture|image|field|box|twice|times|until|all|every|everything|anywhere|mouse)\b", re.I)
 # These words can send, delete, buy or agree to something: Claude and the safety check must see the screen first.
 WEIGHTY = re.compile(r"\b(?:ok|okay|yes|allow|accept|agree|approve|grant|continue|proceed|apply|install|update|upgrade|restart|reboot|shut|power|"
-                     r"log ?out|sign|share|connect|disconnect|pair|unpair|reply|call|join|run|execute|discard|don'?t|clear|empty|trash|overwrite|replace|"
-                     r"finish|donate|book|reserve|bid|subscribe|follow|like|block|report|disable|reset|close|quit|exit)\w*\b", re.I)
+                     r"log ?(?:out|off)|sign|share|connect|disconnect|pair|unpair|reply|call|join|run|execute|discard|don'?t|clear|empty|trash|overwrite|replace|"
+                     r"finish|donate|book|reserve|bid|subscribe|follow|like|block|report|disable|reset|close|quit|exit|"
+                     r"cancel (?!changes\b)\w|subscription|trial|order|bet|withdraw|pay|bin|wipe|delet|remov|eras|factory|public|deploy|merge|"
+                     r"hibernate|end (?:task|call|meeting|session|process)|submit|transfer|checkout|purchase|force|kill|terminate|unlink|revoke)\w*\b", re.I)
+# Not serious, but the local lane does not see the screen: Claude looks first.
+LOOK_FIRST = re.compile(r"\b(?:archive|restore|forward|leave|push|access|live|sleep)\w*\b", re.I)
 FIND = [
     re.compile(r"^(?:search|look)\s+up\s+(?P<q>.+?)(?:\s+(?:on|in|with)\s+(?P<site>google|youtube|wikipedia|github|amazon|reddit))?$", re.I),
     re.compile(r"^search\s+(?:the\s+)?(?:web|internet|online)\s+for\s+(?P<q>.+)$", re.I),
@@ -102,6 +110,9 @@ class InstantLane:
         cmd = everyday.match(s, self.apps)
         if cmd is not None:
             return Instant(s, cmd, cmd.verb != "press" or len(cmd.args["keys"]) > 1 or cmd.args["keys"] == ["f5"])
+        if m := PLAY_ON.fullmatch(s):
+            target = search("youtube", m["q"])
+            return Instant(s, Command("open", {"target": target, "text": target, "search": True}, f'open "{target}"')) if target else None
         hit = self.window(s) or self.find(s) or self.click(s)
         if hit is not None:
             return hit
@@ -175,7 +186,7 @@ class InstantLane:
             m = pattern.match(s)
             if m:
                 text = m.group(1).strip()
-                if not 1 <= len(text.split()) <= 4 or VAGUE.search(text) or not harmless([text]) \
+                if not 1 <= len(text.split()) <= 4 or VAGUE.search(text) or LOOK_FIRST.search(text) or not harmless([text]) \
                         or not re.search(r"\w{2}", text) or re.search(r'["\n]', text):
                     return None
                 return Instant(s, Command("tap", {"text": text}, f'tap "{text}"'))
@@ -184,7 +195,7 @@ class InstantLane:
     def find(self, s: str) -> Instant | None:
         for pattern in FIND:
             m = pattern.match(s)
-            target = m and search(m.groupdict().get("site") or "google", m.group("q"))
+            target = m and not PRONOUN.match(m.group("q")) and search(m.groupdict().get("site") or "google", m.group("q"))
             if target:
                 return Instant(s, Command("open", {"target": target, "text": target, "search": True}, f'open "{target}"'))
         return None
@@ -202,7 +213,7 @@ class InstantLane:
         steps: list[Instant] = []
         rest = text.strip()
         if not partial and (whole := everyday.match(clean(rest), self.apps)) is not None:  # "what is 5 and 3", "remind me to eat and drink at 4"
-            return [Instant(clean(rest), whole, whole.verb != "press" or len(whole.args["keys"]) > 1)], ""
+            return [Instant(clean(rest), whole, whole.verb != "press" or len(whole.args["keys"]) > 1 or whole.args["keys"] == ["f5"])], ""
         if not partial and (own := self.hands(clean(rest))) is not None:  # "find salt and pepper on this page"
             return [own], ""
         if not partial and (text_ := everyday.dictate(re.sub(r"^(?:please|can you|could you|now|just)\s+", "", rest, flags=re.I))) is not None:
@@ -221,8 +232,15 @@ class InstantLane:
             if hit is not None and steps and hit.command.raw == steps[-1].command.raw:
                 rest = tail  # "minimize everything and show the desktop"
                 continue
-            if hit is None or (hit.command.args.get("search") and clean(tail)):
-                break  # "google salt and pepper" is one search
+            a = hit.command.args if hit is not None else {}
+            if hit is None or ((a.get("search") or a.get("what") in {"newfolder", "newfile"} or a.get("do") == "here") and (partial or clean(tail))):
+                break  # "google salt and pepper" is one search, and "click and drag it" is no click
+            if a.get("what") == "remind" and re.match(rf"(?:a half|half|{everyday.SPAN.replace('?P<S>', '?:')})\b", tail, re.I):
+                break  # "a timer for an hour and 20 minutes"
+            if steps and a.get("do") == "pick" and steps[-1].command.args.get("do") == "pick":
+                return [], text  # somebody counts
+            if hit.command.raw == "window close" and everyday.is_remark(tail, "window") and not re.match(r"i\b", tail, re.I):
+                return [], text  # "Close the window, it's cold."
             steps.append(hit)
             rest = tail
         return steps, "" if not clean(rest) else rest
