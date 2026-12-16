@@ -40,6 +40,8 @@ from .capture.ring import FrameRing
 from .clock import SessionClock
 from .commands import Command, parse_line
 from .config import load_config
+from .hands import Hands, State, Told
+from .hands import match as match_hands
 from .instant import Instant, InstantLane
 from .desktop import IS_WINDOWS, SETTINGS_APP, apps, input_backend, kwin, parent_of, part, settings
 from .linux.video import Chase
@@ -103,6 +105,8 @@ WAKE = re.compile(rf"^\W*(?:(?:hey|hay|hi|hello|ok|okay|yo)?\W*{NAME}[\s,.:!?]*)
 WAKE_LATER = re.compile(rf".*\b(?:hey|okay|ok)\W+(?:{NAME}[\s,.:!?]*)+", re.I | re.S)
 NAME_WAITS_S = 8.0  # "Hey Claude." and then a pause: the next sentence is for SkyClaude
 STOP = re.compile(r"^\W*(?:please\s+)?(?:stop|cancel|never\s?mind|abort)(?:\s+(?:that|it|now|please))*\W*$", re.I)
+# Orders inside a dictation. "A new line of shoes" is text, "New line." is an order.
+SPOKEN = re.compile(r"(?:^|(?<=[.,!?;:])\s*|(?<!\ba)(?<!\bthe)(?<!\bthis)(?<!\bour)(?<!\byour)(?<!\bmy)\s+)\b((?i:new line|new paragraph|scratch that|(?:stop|end) (?:the )?(?:dictation|dictating)))\b(?=\s*(?:[.,!?;]|$|[A-Z]))[.,!?;]*\s*")
 QUIET_S = 0.12  # a screen with no real change for this long is still
 
 
@@ -532,6 +536,7 @@ class SkyExecutor(Executor):
     user_idle = staticmethod(lambda: float("inf"))
     on_rule = staticmethod(lambda *a: None)
 
+    alarms: list[tuple[float, asyncio.TimerHandle]] = []  # reminders that SkyClaude itself keeps (Windows)
     answer = ""  # what the last `system` command has to tell the user
 
     async def _system(self, cmd: Command, frame) -> None:
@@ -544,7 +549,8 @@ class SkyExecutor(Executor):
             seconds = int(a["value"])
             if not await asyncio.to_thread(system.remind, seconds, a["text"]):
                 loop = asyncio.get_running_loop()
-                loop.call_later(seconds, lambda: asyncio.ensure_future(notify(a["text"])))
+                self.alarms = [x for x in self.alarms if x[0] > time.time()]
+                self.alarms.append((time.time() + seconds, loop.call_later(seconds, lambda: asyncio.ensure_future(notify(a["text"])))))
             at = time.strftime("%H:%M", time.localtime(time.time() + seconds))
             self.answer = f"Reminder at {at}: {a['text']}"
         elif a["what"] in {"newfolder", "newfile"}:
@@ -793,6 +799,8 @@ class Session:
         self.tele = Telemetry(cfg.runs_dir, self.clock)
         self.tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=self.tele.session_id)
         self.lane = InstantLane()
+        self.hands = Hands(self)
+        self.lane.now = self.hands.state
         self.provider, self.decider = get_provider(cfg.provider, cfg), get_decider(cfg.decider, cfg)
         self.video = LiveVideo(self.clock, self.ring, max_edge=cfg.max_edge, quality=cfg.jpeg_quality, data_dir=cfg.data_dir)
         self.video.eyes = getattr(self, "eyes", None)
@@ -855,12 +863,21 @@ class Session:
         """Run one local step. Returns its line for the planner, or None if Claude must do it."""
         if step.field and not await self.in_text_field():
             return None
-        verdict = Verdict("allow") if step.plain else await self.gate.check(step.command, self.ring.newest())
+        verdict = Verdict("allow") if step.plain else await self.gate.check(step.command, self.ring.newest(), f"Task: {step.clause}")
         if verdict.action == "deny":
             return f"{step.command.raw} (denied)"
+        self.executor.answer = ""
         mark = OWN_REQUEST.set(True)
         try:
-            res = await self.executor.execute(step.command, self.ring.newest())
+            if step.command.verb == "hands":
+                res = await self._by_hand(step)
+            else:
+                for _ in range(step.times):
+                    res = await self.executor.execute(step.command, self.ring.newest())
+                    if res.error:
+                        break
+            if not res.error:
+                self.hands.did(step.command)
             told = step.command.args["text"] if step.command.verb == "say" else self.executor.answer
             if told and self.live and not res.error:
                 self.told = asyncio.ensure_future(notify(told))
@@ -872,6 +889,19 @@ class Session:
         if res.error:
             return None  # for example a button that is not found: Claude takes over
         return f"{step.command.raw} ({res.error or 'ok'})"
+
+    names = None  # linux/names.py
+
+    async def _by_hand(self, step: Instant) -> ExecResult:
+        res = ExecResult(step.command)
+        try:
+            for _ in range(step.times):
+                self.executor.answer = await self.hands.do(step.command)
+        except Told as exc:
+            self.executor.answer = str(exc)
+        except Exception as exc:
+            res.error = str(exc) or type(exc).__name__
+        return res
 
     def plan(self, text: str, done: list[str], hold: asyncio.Event | None = None) -> asyncio.Task:
         """Give a request to Claude. With `hold`, commands wait until it is set."""
@@ -932,6 +962,7 @@ class Session:
 
     def stop_task(self) -> None:
         """"stop" ends the running task at once. The session stays ready."""
+        self.hands.stop()
         self.cancel()
         self.out("stopped the task")
 
@@ -980,9 +1011,9 @@ class Listener:
     detector = None  # audio/speech.py; without it, loudness decides
     LISTEN_MS = 64  # so much silence, and the words are recognized
     PAUSE_MS = 128  # so much silence, and the words count
-    QUICK = re.compile(r"system (?:volume|brightness|sound|media) |scroll |press (?:ctrl\+[=0-]|ctrl\+tab|page(?:up|down))")  # harmless, and easy to correct: no wait
+    QUICK = re.compile(r"system (?:volume|brightness|sound|media) |scroll |press (?:ctrl\+[=0-]|ctrl\+tab|page(?:up|down)|(?:up|down|left|right)\b)|number \d|again|tab \d|stop scrolling|faster|slower")  # harmless, and easy to correct: no wait
     CLOSE_MS = 350
-    FINAL = re.compile(r"window close|press ctrl\+w$|system lock|type ")  # a breath in the sentence must not do this
+    FINAL = re.compile(r"window close|press ctrl\+w$|press return|system lock|type |scratch|bluetooth|mic off|timers off")  # a breath in the sentence must not do this
     LEVEL = re.compile(r"system (?:volume|brightness) |say ")  # the rest of a sentence may change these
 
     def __init__(self, session: Session, stt, wake: bool = False):
@@ -1000,6 +1031,7 @@ class Listener:
         self.stopped = False
         self.hold: asyncio.Event | None = None
         self.planned = ""
+        self.part, self.written, self.wrote = 0, "", False  # dictation: part of this sentence, its text in the field
 
     def addressed(self, text: str) -> str | None:
         if self.pending:
@@ -1017,6 +1049,10 @@ class Listener:
 
     async def heard(self, text: str, final: bool) -> str | None:
         """Run new instant steps. Returns what is left for Claude."""
+        if self.wrote or self.dictating:
+            if final and not self.ran:  # "start dictation" itself is not for the field
+                await self.write(text)
+            return ""
         body = self.addressed(text)
         if body is None:
             return None
@@ -1049,6 +1085,29 @@ class Listener:
                 else:
                     self.done.append(line)
         return rest if self.failed < 0 else unsplit(steps[self.failed:], rest)
+
+    @property
+    def dictating(self) -> bool:
+        own = getattr(self.s, "hands", None)
+        return own is not None and own.dictating
+
+    async def write(self, text: str) -> None:
+        """Dictation: what you say goes into the text field. A better transcript of the same sentence corrects it."""
+        self.wrote, own = True, self.s.hands
+        parts = SPOKEN.split(text.strip())  # text, order, text, order, ...
+        try:
+            for i in range(self.part, len(parts), 2):
+                if not own.dictating:
+                    return
+                if parts[i].strip(" .,") or self.written:
+                    self.written = await own.say_into(f"{parts[i].strip()} ", self.written)
+                if i + 1 < len(parts):
+                    order = match_hands(parts[i + 1], State(dictating=True))
+                    self.part, self.written = i + 2, ""
+                    if order is not None:
+                        await self.s.instant(Instant(parts[i + 1], order[0], True), time.monotonic())
+        except Told as exc:
+            self.s.out(f'say: "{exc}"')
 
     def silence(self, text: str) -> int:
         """How long you must be silent after these words before they run."""
@@ -1120,6 +1179,8 @@ class Listener:
                     await asyncio.sleep(0.004)
                 if not paused or pause != pauses:
                     return  # you went on talking
+                if self.dictating and not self.ran:
+                    return await self.write(text)
             # A whole sentence and then silence: no need to wait for the end of the pause.
             rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."))
             if pause and rest and len(rest.split()) >= 2:
@@ -1170,12 +1231,15 @@ class Listener:
                         self.withdraw()
                         tell("nothing")
                         continue
-                    text = known[1] if paused and known[0] == pauses and self.ran and not self.planned else await recognize(ev.pcm, rate)
+                    text = known[1] if paused and known[0] == pauses and (self.ran or self.wrote) and not self.planned else await recognize(ev.pcm, rate)
                     if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate):
                         self.withdraw()
                         tell("nothing")
                         continue
                     rest = await self.heard(text, final=True)
+                    if self.wrote:
+                        tell("nothing")
+                        continue
                     if rest is None:
                         self.withdraw()
                         tell("ignored", text)

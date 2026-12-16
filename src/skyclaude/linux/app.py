@@ -6,6 +6,7 @@ usage: app.py COMMAND [ARGS...]   the command that starts SkyClaude. It gets typ
 requests on stdin and reports on stdout; lines with @ are for this window.
 """
 import ctypes
+import json
 import os
 import re
 import signal
@@ -48,6 +49,7 @@ class Button(QtWidgets.QWidget):
         kind = QtCore.Qt.WindowType
         super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
                          | kind.X11BypassWindowManagerHint)
+        self.setProperty("_KDE_NET_WM_SKIP_SHADOW", True)  # Breeze draws a box around an empty window
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedSize(SIZE, SIZE)
@@ -133,8 +135,9 @@ class Bubble(QtWidgets.QWidget):
     def __init__(self, button):
         kind = QtCore.Qt.WindowType
         super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
-                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint)
+                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint | kind.NoDropShadowWindowHint)
         self.at, self.text = button, ""
+        self.setProperty("_KDE_NET_WM_SKIP_SHADOW", True)  # Breeze draws a box around an empty window
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.timer = QtCore.QTimer(self, singleShot=True)
@@ -170,6 +173,70 @@ class Bubble(QtWidgets.QWidget):
         p.drawText(self.rect().adjusted(self.EDGE, 0, -self.EDGE, 0), int(self.FLAGS), self.text)
 
 
+class Marks(QtWidgets.QWidget):
+    """Numbers on the buttons of the active window, or a grid. Clicks go through it."""
+
+    def __init__(self):
+        kind = QtCore.Qt.WindowType
+        super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
+                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint | kind.NoDropShadowWindowHint)
+        self.setProperty("_KDE_NET_WM_SKIP_SHADOW", True)  # Breeze draws a box around an empty window
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.marks = []
+        self.timer = QtCore.QTimer(self, singleShot=True, interval=60000)
+        self.timer.timeout.connect(self.hide)
+
+    @staticmethod
+    def here(x, y):
+        """Windows counts real pixels, Qt does not."""
+        if WINDOWS:
+            for s in QtGui.QGuiApplication.screens():
+                g, r = s.geometry(), s.devicePixelRatio()
+                if g.x() <= x < g.x() + g.width() * r and g.y() <= y < g.y() + g.height() * r:
+                    return g.x() + (x - g.x()) / r, g.y() + (y - g.y()) / r, r
+        return x, y, 1
+
+    def put(self, marks):
+        self.marks = []
+        for n, x, y, w, h, *grid in marks:
+            x, y, r = self.here(x, y)
+            self.marks.append((str(n), QtCore.QRectF(x, y, w / r, h / r), bool(grid)))
+        if not self.marks:
+            return self.hide()
+        box = QtCore.QRectF()
+        for _, r, _g in self.marks:
+            box = box.united(r)
+        self.setGeometry(box.toAlignedRect().adjusted(-30, -12, 4, 4))
+        self.show()
+        self.raise_()
+        self.update()
+        self.timer.start()
+
+    def paintEvent(self, _ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.translate(-self.x(), -self.y())
+        font = self.font()
+        font.setBold(True)
+        for text, r, grid in self.marks:
+            font.setPointSizeF(max(8.0, min(40.0, r.height() / 8)) if grid else 9.0)
+            p.setFont(font)
+            size = p.fontMetrics().size(0, text)
+            w, h = size.width() + 8, size.height() + 2
+            if grid:
+                p.setPen(QtGui.QPen(QtGui.QColor(255, 212, 0, 200), 1.5))
+                p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+                p.drawRect(r)
+                tag = QtCore.QRectF(r.center().x() - w / 2, r.center().y() - h / 2, w, h)
+            else:  # at the left edge, so that the name of the button stays readable
+                tag = QtCore.QRectF(max(self.x() + 1.0, r.x() - w * .6), r.center().y() - h / 2 if r.height() < 60 else r.y() - 4, w, h)
+            p.setPen(QtGui.QPen(QtGui.QColor("#1c2128"), 1))
+            p.setBrush(QtGui.QColor(255, 212, 0, 170 if grid else 235))
+            p.drawRoundedRect(tag, 4, 4)
+            p.drawText(tag, int(QtCore.Qt.AlignmentFlag.AlignCenter), text)
+
+
 class App(QtWidgets.QWidget):
     def __init__(self, command):
         super().__init__()
@@ -177,6 +244,7 @@ class App(QtWidgets.QWidget):
         self.busy = self.hearing = False
         self.orb = Button()
         self.bubble = Bubble(self.orb)
+        self.marks = Marks()
         self.orb.clicked.connect(self.tapped)
         self.orb.menu.connect(self.show_menu)
         self.orb.moved.connect(self.tell_place)
@@ -222,7 +290,7 @@ class App(QtWidgets.QWidget):
         self.child.readyReadStandardOutput.connect(self.read)
         self.child.finished.connect(self.ended)
         self.orb.show()
-        for w in (self.orb, self.bubble):
+        for w in (self.orb, self.bubble, self.marks):
             keep_out_of_pictures(w)
         self.start()
 
@@ -260,7 +328,7 @@ class App(QtWidgets.QWidget):
 
     def quit(self):
         self.closing = True
-        for w in (self, self.orb, self.bubble):
+        for w in (self, self.orb, self.bubble, self.marks):
             w.hide()
         if self.child.state() != QtCore.QProcess.ProcessState.NotRunning:
             if WINDOWS:
@@ -350,6 +418,13 @@ class App(QtWidgets.QWidget):
                 self.busy = line.endswith("on")
                 self.paint()
                 continue
+            if line.startswith("@marks "):
+                self.marks.put(json.loads(line[7:]))
+                continue
+            if line == "@mic off":  # "stop listening"
+                self.mic.setChecked(False)
+                self.talk()
+                continue
             if line == "@aside":  # SkyClaude clicks something that is under the button
                 if self.orb.x() > -5000:
                     back = self.orb.pos()
@@ -404,6 +479,7 @@ class App(QtWidgets.QWidget):
         if self.closing:
             return
         self.ready = self.voice = self.busy = self.hearing = False
+        self.marks.hide()
         self.ear.setText("")
         self.mic.setText("Microphone")
         self.mic.setChecked(False)

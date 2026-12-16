@@ -26,6 +26,20 @@ KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BAS
 PLAN_SOURCES = {None, "none", "oauth"}  # anything else is a billed API key
 REPLY_TIMEOUT_S = 60.0
 LINE_LIMIT = 16 * 1024 * 1024
+# Haiku thinks before 4 of 5 answers, unseen. For the safety check that costs up to 2 s and makes
+# it no better (120 checks: none missed, fewer needless questions without it). Sonnet almost never
+# does it with our instructions, so it stays as it is. CLAUDE_CODE_EXTRA_BODY is a setting of Claude
+# Code; the empty list removes a field that the API accepts only with thinking.
+AT_ONCE = {"haiku", "claude-haiku-5-5"}
+
+
+class NotAccepted(ProviderError):
+    """This Claude Code or model does not know the setting above."""
+
+
+def at_once(model: str) -> dict[str, str]:
+    body = {"thinking": {"type": "disabled"}, "context_management": {"edits": []}}
+    return {"CLAUDE_CODE_EXTRA_BODY": json.dumps(body)} if model in AT_ONCE else {}
 
 
 def command(binary: str, model: str, system: str) -> list[str]:
@@ -78,12 +92,13 @@ class ClaudeCodeProvider:
         self._warming: set[asyncio.Task] = set()
         self._closed = False
         self._talks: list[Conversation] = []
+        self.extra_env = at_once(model)
 
     async def _spawn(self, system: str) -> asyncio.subprocess.Process:
         if not self.binary:
             raise ProviderError("the `claude` command is missing. Install Claude Code, then run: claude auth login")
         return await asyncio.create_subprocess_exec(
-            *command(self.binary, self.model, system), env=child_env(dict(os.environ)), cwd=tempfile.gettempdir(),
+            *command(self.binary, self.model, system), env=child_env(dict(os.environ)) | self.extra_env, cwd=tempfile.gettempdir(),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             limit=LINE_LIMIT)
 
@@ -117,7 +132,7 @@ class ClaudeCodeProvider:
     async def converse(self, system: str) -> "Conversation":
         """One conversation that stays open, for live video (sky_live.py)."""
         on_close(self.aclose)
-        talk = Conversation(self, await self._spawn(system))
+        talk = Conversation(self, await self._spawn(system), system)
         self._talks.append(talk)
         return talk
 
@@ -138,6 +153,16 @@ class ClaudeCodeProvider:
         tools: Sequence[ToolSpec] = (),
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
+        try:
+            async for text in self._stream(messages, images):
+                yield text
+        except NotAccepted:  # it comes before the first word
+            while self._pool:
+                await end(self._pool.pop()[1])
+            async for text in self._stream(messages, images):
+                yield text
+
+    async def _stream(self, messages: list[Message], images: Sequence[Frame]) -> AsyncIterator[str]:
         timing = self.timing = StreamTiming()
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         proc = await self._take(system)
@@ -186,7 +211,11 @@ class ClaudeCodeProvider:
                     # For example: not signed in, or the plan's usage limit is reached.
                     if "not logged in" in str(ev.get("result")).lower():
                         raise ProviderError("Claude Code is not logged in. Open a terminal and run: claude auth login")
-                    raise ProviderError(f"Claude Code: {str(ev.get('result') or ev.get('subtype'))[:300]}")
+                    why = str(ev.get("result") or ev.get("subtype"))[:300]
+                    if self.extra_env and "400" in why and "think" in why.lower():
+                        self.extra_env = {}  # from now on as Claude Code does it by itself
+                        raise NotAccepted(f"Claude Code: {why}")
+                    raise ProviderError(f"Claude Code: {why}")
                 return
 
 
@@ -194,8 +223,8 @@ class Conversation:
     """A Claude Code process that keeps its context, so that it remembers
     the earlier pictures. One turn at a time."""
 
-    def __init__(self, provider: ClaudeCodeProvider, proc):
-        self.provider, self.proc = provider, proc
+    def __init__(self, provider: ClaudeCodeProvider, proc, system: str = ""):
+        self.provider, self.proc, self.system = provider, proc, system
         self.images = 0  # pictures in the context so far
         self.turns = 0
         self.busy = False
@@ -209,18 +238,28 @@ class Conversation:
         self.turns += 1
         try:
             try:
-                self.proc.stdin.write(json.dumps(user_message([Message("user", text)], images)).encode() + b"\n")
-                await self.proc.stdin.drain()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            async for part in self.provider._read(self.proc, timing):
-                yield part
+                async for part in self._turn(text, images, timing):
+                    yield part
+            except NotAccepted:  # it comes before the first word of the first answer
+                await end(self.proc)
+                self.proc = await self.provider._spawn(self.system)
+                async for part in self._turn(text, images, timing):
+                    yield part
             finished = True
         finally:
             self.busy = False
             if not finished:
                 await self.close()  # half an answer is still in the pipe: do not use it again
         timing.mark_done()
+
+    async def _turn(self, text: str, images: Sequence[Frame], timing: StreamTiming) -> AsyncIterator[str]:
+        try:
+            self.proc.stdin.write(json.dumps(user_message([Message("user", text)], images)).encode() + b"\n")
+            await self.proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        async for part in self.provider._read(self.proc, timing):
+            yield part
 
     @property
     def alive(self) -> bool:

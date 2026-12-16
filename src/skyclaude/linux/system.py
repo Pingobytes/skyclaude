@@ -4,6 +4,7 @@ Each action raises an error if it is not possible here. Then Claude does it by h
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 from . import kwin
 
 SINK, SOURCE = "@DEFAULT_AUDIO_SINK@", "@DEFAULT_AUDIO_SOURCE@"
+UNIT = "skyclaude-remind-"  # our timers
 PLAYER, PROPS = "org.mpris.MediaPlayer2.Player", "org.freedesktop.DBus.Properties"
 
 
@@ -141,11 +143,67 @@ def lock(_value: str) -> None:
 def remind(seconds: int, text: str) -> bool:
     """A reminder that also comes if SkyClaude is closed. False: not possible here."""
     try:
-        _run("systemd-run", "--user", "--quiet", "--collect", f"--on-active={seconds}s", "--timer-property=AccuracySec=1s",
+        _run("systemd-run", "--user", "--quiet", "--collect", f"--unit={UNIT}{time.time_ns()}", f"--on-active={seconds}s", "--timer-property=AccuracySec=1s",
              "notify-send", "-a", "SkyClaude", "-u", "critical", "-h", "string:sound-name:alarm-clock-elapsed", "--", "SkyClaude", text[:200])
         return True
     except (RuntimeError, subprocess.TimeoutExpired):
         return False
+
+
+def _units() -> list[dict]:
+    return json.loads(_run("systemctl", "--user", "list-timers", f"{UNIT}*", "-o", "json") or "[]")
+
+
+def timers() -> list[float]:
+    """Seconds until each reminder of SkyClaude."""
+    return [u["next"] / 1e6 - time.time() for u in _units() if u.get("next")]
+
+
+def cancel_timers() -> int:
+    units = [u["unit"] for u in _units() if u["unit"].startswith(UNIT)]
+    if units:
+        _run("systemctl", "--user", "stop", *units)
+    return len(units)
+
+
+def shortcut(name: str) -> None:
+    """A shortcut of KWin by its name, so it also works if you changed its keys."""
+    _dbus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", (name,))
+
+
+def virtual_desktop(to: str, window: bool) -> bool:
+    """Go to another desktop, or send the active window there. False: it does not exist."""
+    at = {"next": "i + 1", "previous": "i - 1"}.get(to) or str(int(to) - 1)
+    do = "workspace.activeWindow.desktops = [d];" if window else "workspace.currentDesktop = d;"
+    return bool(kwin.evaluate("(() => { const all = workspace.desktops, i = all.findIndex(x => x.id === workspace.currentDesktop.id); "
+                              f"const d = all[{at}]; if (!d || {'!workspace.activeWindow' if window else 'false'}) return false; {do} return true; }})()"))
+
+
+def keep_above() -> bool:
+    return bool(kwin.evaluate("(w => { if (!w) return false; w.keepAbove = true; return true; })(workspace.activeWindow)"))
+
+
+def bluetooth(on: bool) -> None:
+    _run("bluetoothctl", "--timeout", "4", "power", "on" if on else "off")
+
+
+_silence: list = []  # (connection, number): KDE ends "do not disturb" when the connection closes
+
+
+def quiet(on: bool) -> None:
+    from jeepney import DBusAddress, new_method_call
+    from jeepney.io.blocking import open_dbus_connection
+
+    while not on and _silence:
+        _silence.pop()[0].close()
+    if on and not _silence:
+        conn = open_dbus_connection(bus="SESSION")
+        there = DBusAddress("/org/freedesktop/Notifications", bus_name="org.freedesktop.Notifications", interface="org.freedesktop.Notifications")
+        reply = conn.send_and_get_reply(new_method_call(there, "Inhibit", "ssa{sv}", ("skyclaude", "You asked for it", {})), timeout=3)
+        if reply.header.message_type.name != "method_return":
+            conn.close()
+            raise RuntimeError("the desktop refused it")
+        _silence.append((conn, reply.body[0]))
 
 
 def private_window(app) -> None:

@@ -67,3 +67,21 @@ def test_child_has_no_keys_and_no_tools():
     assert cmd[cmd.index("--tools") + 1] == "" and "--strict-mcp-config" in cmd and "--safe-mode" in cmd
     assert "--dangerously-skip-permissions" not in cmd
     json.dumps(cmd)
+
+
+def test_haiku_goes_on_if_claude_code_does_not_know_the_quick_setting(tmp_path):
+    """The answer 400 comes before the first word: the same question goes out again without the setting."""
+    p = fake_claude(tmp_path)
+    q = ClaudeCodeProvider("haiku", p.binary)
+    script = tmp_path / ("claude.py" if sys.platform == "win32" else "claude")
+    text = script.read_text().replace("init, result =", "import os\nquick = 'CLAUDE_CODE_EXTRA_BODY' in os.environ\ninit, result =")
+    script.write_text(text.replace("msg = json", "if quick:\n    result = {'type': 'result', 'is_error': True, 'result': 'API Error: 400 thinking is not known'}\nmsg = json"))
+    assert q.extra_env and not p.extra_env
+
+    async def go():
+        talk = await q.converse("S")
+        out = "".join([c async for c in talk.say("U")])
+        alive = talk in q._talks
+        await q.aclose()
+        return out, alive
+    assert asyncio.run(go()) == ("click 1 2\ntext", True) and not q.extra_env

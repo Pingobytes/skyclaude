@@ -26,6 +26,7 @@ class Rule:
     id: int = 0
     count: int = 0
     raw: str = ""
+    once: bool = False  # your own "tell me when ...": it stays until it fired, also if a task ends
 
 
 @dataclass

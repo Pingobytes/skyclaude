@@ -39,7 +39,7 @@ def test_only_plain_labels_are_clicked_without_claude():
     for text, label in {"click Later": "Later", "tap on the Details button": "Details", "Please press the Save button.": "Save",
                         "click on Network settings": "Network settings"}.items():
         assert lane.split(text)[0][0].command.args["text"] == label, text
-    for text in ("click send", "click Delete", "press enter", "hit space", "click it", "click the red one", "click OK", "tap Install now",
+    for text in ("click send", "click Delete", "click it", "click the red one", "click OK", "tap Install now",
                  "click the second link", "click Place order", "click on the button next to the name", "press the Buy button", "click the x",
                  "click Close"):
         assert lane.split(text)[0] == [], text

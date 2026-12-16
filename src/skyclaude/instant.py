@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import everyday
+from . import everyday, hands
 from .commands import WINDOW_WORDS, Command, parse_line
 from .decide.local import RISKY
 from .desktop import apps as _apps
@@ -21,7 +21,6 @@ CONDITION = re.compile(r"^(?:but|except|only|unless|until|till|when|whenever|if|
 NEW = re.compile(r"^(?:(?:a|an|another|the)\s+)?(?:(?:brand )?new|another|fresh)\s+|\s+window$", re.I)
 OPEN = re.compile(r"^(?:open|launch|start|run|go to|show|bring up|pull up|fire up)(?: up)?(?: me)?\s+(.+)$", re.I)
 FIXED = {
-    "scroll down": "scroll {cx} {cy} 0 600", "scroll up": "scroll {cx} {cy} 0 -600",
     "new tab": "press ctrl+t", "open a new tab": "press ctrl+t", "go back": "press alt+left",
     "go forward": "press alt+right", "next window": "press alt+tab", "switch window": "press alt+tab",
     "switch windows": "press alt+tab", "copy": "press ctrl+c", "copy that": "press ctrl+c", "undo": "press ctrl+z",
@@ -74,6 +73,7 @@ class Instant:
     command: Command
     plain: bool = False  # a fixed, harmless step from everyday.py: no safety check
     field: bool = False  # only if a text field has the keyboard
+    times: int = 1
 
 
 def clean(text: str) -> str:
@@ -87,6 +87,7 @@ def clean(text: str) -> str:
 class InstantLane:
     def __init__(self, apps: AppIndex | None = None):
         self.apps = apps or AppIndex()
+        self.now = hands.State  # hands.py: numbers on the screen, something to repeat, ...
 
     def match(self, clause: str, size: tuple[int, int] = (1280, 720)) -> Instant | None:
         s = clean(clause)
@@ -94,15 +95,22 @@ class InstantLane:
         if line:
             cmd = parse_line(line.format(cx=size[0] // 2, cy=size[1] // 2))
             return Instant(s, cmd) if isinstance(cmd, Command) else None
-        for word in ("down", "up"):
-            if re.fullmatch(rf"scroll {word}" + everyday.LITTLE, s, re.I):
-                return self.match(f"scroll {word}", size)
+        if (cmd := hands.scroll(re.sub(everyday.LITTLE + "$", "", s, flags=re.I), size) if not re.search(r" a (?:lot|little|bit|tiny)", s) else hands.scroll(s, size)) is not None:
+            return Instant(s, cmd)
+        if (own := self.hands(s)) is not None:
+            return own
         cmd = everyday.match(s, self.apps)
         if cmd is not None:
             return Instant(s, cmd, cmd.verb != "press" or len(cmd.args["keys"]) > 1 or cmd.args["keys"] == ["f5"])
         hit = self.window(s) or self.find(s) or self.click(s)
         if hit is not None:
             return hit
+        if (many := hands.times(s)) is not None:
+            one = self.match(many[0], size)
+            if one is not None and one.times == 1 and hands.repeatable(one.command):
+                c = one.command
+                return Instant(s, Command(c.verb, c.args, f"{c.raw} x{many[1]}"), one.plain, one.field, many[1])
+            return None
         m = OPEN.match(s)
         if not m:
             return None
@@ -118,6 +126,10 @@ class InstantLane:
         if target:
             return Instant(s, Command("open", {"target": target, "text": target}, f'open "{target}"'))
         return None
+
+    def hands(self, s: str) -> Instant | None:
+        found = hands.match(s, self.now())
+        return Instant(s, *found) if found else None
 
     def there(self, clause: str, steps: list[Instant]) -> Instant | None:
         """"open YouTube and search for cats": search on the page that was just opened."""
@@ -191,6 +203,8 @@ class InstantLane:
         rest = text.strip()
         if not partial and (whole := everyday.match(clean(rest), self.apps)) is not None:  # "what is 5 and 3", "remind me to eat and drink at 4"
             return [Instant(clean(rest), whole, whole.verb != "press" or len(whole.args["keys"]) > 1)], ""
+        if not partial and (own := self.hands(clean(rest))) is not None:  # "find salt and pepper on this page"
+            return [own], ""
         if not partial and (text_ := everyday.dictate(re.sub(r"^(?:please|can you|could you|now|just)\s+", "", rest, flags=re.I))) is not None:
             return [Instant(rest, text_, True, field=True)], ""
         while rest:

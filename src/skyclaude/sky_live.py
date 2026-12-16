@@ -301,7 +301,10 @@ class LiveBrain(SkyBrain):
         what = {"click": "clicked", "press": "pressed", "say": "told the user"}[args["do"]]
         line = f"rule for {args['text']!r}: " + (f"failed: {error}" if error else f"{what}, {ms:.0f} ms after it appeared (number {rule.count})")
         self.print(line)
-        self.rule_news.append(line)
+        if rule.once:  # the user asked for it, Claude does not know of it
+            self.video.eyes.disarm(rule)
+        else:
+            self.rule_news.append(line)
         self._log("rule", text=args["text"], ms=round(ms), error=error)
         if args["do"] == "say" and not error:
             self.print(f'say: "{args["say"]}"')
@@ -368,8 +371,8 @@ class LiveBrain(SkyBrain):
     def _finish(self, status: str, summary: str) -> None:
         self.state, self.unseen_done, self.waiting_for = "idle", False, ""
         eyes = getattr(self.video, "eyes", None)
-        if eyes is not None and eyes.rules:
-            eyes.disarm()
+        if eyes is not None and (done := [r for r in eyes.rules.values() if not r.once]):
+            eyes.disarm(*done)
         if status == "done" and self.job is not None and not self.job.done():
             try:
                 self._learn()
@@ -641,9 +644,10 @@ class LiveBrain(SkyBrain):
             return
         self.unseen_done = False
         eyes = getattr(self.video, "eyes", None)
-        if watching is None and not acted and eyes is not None and eyes.rules:
+        rules = eyes is not None and any(not r.once for r in eyes.rules.values())
+        if watching is None and not acted and rules:
             watching = self.waiting_for or "the rules"  # they work; Claude has nothing to add now
-        if acted and self.before == "watch" and eyes is not None and not eyes.rules:
+        if acted and self.before == "watch" and eyes is not None and not rules:
             self.feedback.append('If this can appear again, write a rule for it now, for example: whenever "Later" click. '
                                  "A rule reacts in 0.1 s. You need 2 s.")
             skipped = skipped and bool(self._skip)
@@ -876,6 +880,7 @@ class LiveSession(Session):
         self._first, _ = await asyncio.gather(self.provider.converse(self.system), self._warm_judge())
 
     def plan(self, text: str, done: list[str], hold: asyncio.Event | None = None) -> asyncio.Task:
+        self.hands.forget()
         job = self.brain.hear(Words(text, done, hold))
         if job is not self.job:
             self.job = job

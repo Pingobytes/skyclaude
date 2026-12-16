@@ -152,7 +152,6 @@ set the brightness of my keyboard to 50
 refresh my memory about the French revolution
 the volume is 30 percent of the total
 I think that the movie was too dark
-press enter
 silence of the lambs
 previous
 it is dark outside
