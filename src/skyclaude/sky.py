@@ -275,7 +275,7 @@ class SkyExecutor(Executor):
 
     async def _execute(self, cmd: Command, frame) -> ExecResult:
         await self._make_room(cmd, frame)
-        if cmd.verb == "click" and self.live and frame is not None and cmd.args.get("button", "left") == "left" and not IS_WINDOWS:
+        if cmd.verb == "click" and self.live and frame is not None and cmd.args.get("button", "left") == "left":
             return await self._quick_click(cmd, frame)
         if cmd.verb in {"type", "press"}:
             await self._arrival()

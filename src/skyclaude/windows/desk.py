@@ -14,6 +14,7 @@ from ..types import DisplayGeometry
 
 TAG = 0x05C7D1FE  # marks our own input events
 SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}  # desktop and task bar
+MENUS = {"startmenuexperiencehost", "searchhost", "searchapp"}
 names: dict[str, str] = {}  # AppUserModelID -> name in the Start menu (apps.py fills it)
 _about: dict[str, str] = {}  # path of a program -> its description
 _lock = threading.Lock()
@@ -276,6 +277,12 @@ def _focus(h: int) -> bool:
         front = user.GetForegroundWindow()
         if front and (user.GetAncestor(front, 2) or front) == h:
             return True
+        if front and PureWindowsPath(_program(_pid(front))[0]).stem.lower() in MENUS:
+            from .sendinput import tap
+
+            tap("escape")  # the open Start menu does not give the keyboard away
+            time.sleep(0.05)
+            front = user.GetForegroundWindow()
         me, other = kernel.GetCurrentThreadId(), user.GetWindowThreadProcessId(front, None) if front else 0
         joined = other and other != me and user.AttachThreadInput(me, other, True)
         try:

@@ -871,6 +871,8 @@ class LiveSession(Session):
     async def _warm(self) -> None:
         self.system += LIVE_PROMPT
         self._cities = asyncio.ensure_future(asyncio.to_thread(everyday.cities))  # 60 ms that nobody has to wait for later
+        if IS_WINDOWS:
+            self._parts = asyncio.ensure_future(asyncio.to_thread(part("system").warm))
         self._first, _ = await asyncio.gather(self.provider.converse(self.system), self._warm_judge())
 
     def plan(self, text: str, done: list[str], hold: asyncio.Event | None = None) -> asyncio.Task:

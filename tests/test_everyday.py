@@ -236,3 +236,11 @@ def test_new_files_stay_in_their_folder(tmp_path, monkeypatch):
         asyncio.run(sky.SkyExecutor._system(ex, parse_line('system newfile desktop "notes"'), None))
     for bad in ("../x", "a/b", ".bashrc"):
         assert not hasattr(parse_line(f'system newfile desktop "{bad}"'), "verb")
+
+
+def test_a_misheard_zoom():
+    from skyclaude.instant import InstantLane
+
+    for said in ("Zoom in", "Zumin.", "Zumen", "Zoomin"):
+        steps, rest = InstantLane().split(said)
+        assert [s.command.raw for s in steps] == ["press ctrl+="] and not rest, said

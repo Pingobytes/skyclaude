@@ -107,7 +107,10 @@ def _bring(before: set[str], app: App | None) -> None:
         new = [w for w in desk.windows() if w["id"] not in before and not w["minimized"] and (app is None or _same(w, app))]
         if new:
             if not any(w["active"] for w in new):
-                desk.window_action(new[0]["id"], "focus")
+                try:
+                    desk.window_action(new[0]["id"], "focus")
+                except RuntimeError:
+                    continue  # try again until the time is over
             return
 
 

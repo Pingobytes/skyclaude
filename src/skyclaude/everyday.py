@@ -69,7 +69,7 @@ RULES: list[tuple[str, str]] = [
     (r"(?:go to |switch to |show )?(?:the )?next tab|(?:change|switch) tabs?", "press ctrl+tab"),
     (r"(?:go (?:back )?to |switch (?:back )?to |show )?(?:the )?(?:previous|last) tab|go back a tab", "press ctrl+shift+tab"),
     (rf"(?:refresh|reload)(?: {THE}(?:page|tab|site|website|browser|it))?", "press f5"),
-    (rf"zoom in(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|font size|text size|writing|words) (?:(?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser) )?(?:bigger|larger)(?: (?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser))?", "press ctrl+="),
+    (rf"(?:zoom in|z(?:oo|u)m[ei]n)(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|font size|text size|writing|words) (?:(?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser) )?(?:bigger|larger)(?: (?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser))?", "press ctrl+="),
     (rf"zoom out(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|font size|text size|writing|words) (?:(?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser) )?smaller", "press ctrl+-"),
     (r"(?:reset|normal) zoom|zoom (?:back )?to (?:normal|100(?: percent|%)?)", "press ctrl+0"),
     (rf"go (?:back )?to {THE}(?:(?:previous|last) page|page (?:i was (?:just )?on|before))|(?:go )?back (?:a|one) page|previous page", "press alt+left"),

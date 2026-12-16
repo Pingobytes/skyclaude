@@ -18,11 +18,15 @@ mkdir -p "$HOME/.local/bin"
 ln -sfn "$ROOT/.venv/bin/skyclaude" "$HOME/.local/bin/skyclaude"
 echo "    command: ~/.local/bin/skyclaude"
 
-step "Speech recognition (runs on this computer, about 1.6 GB)"
+step "Speech recognition (runs on this computer, about 1.6 to 2.1 GB)"
 WHISPER="$HOME/.local/share/uv/tools/whisper-ctranslate2/bin/python"
 [ -x "$WHISPER" ] || uv tool install --quiet whisper-ctranslate2
 "$WHISPER" -I -c 'from faster_whisper.utils import download_model as d; d("mobiuslabsgmbh/faster-whisper-large-v3-turbo")' >/dev/null 2>&1 ||
   echo "    the speech model is not complete; run this script again for the microphone"
+
+if command -v nvidia-smi >/dev/null 2>&1; then  # it answers when the graphics card is busy or full
+  "$WHISPER" -I -c 'from faster_whisper.utils import download_model as d; d("small")' >/dev/null 2>&1 || true
+fi
 
 step "Model for quick first steps (about 130 MB)"
 .venv/bin/python -m skyclaude.guess || echo "    not complete (SkyClaude works without it)"

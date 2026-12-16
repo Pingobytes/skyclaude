@@ -13,6 +13,13 @@ import time
 SHORT_S = 15  # the model always looks at 30 s; half of it gives the same words three times faster
 
 
+def fitting(samples: int, on_processor: bool) -> int:
+    """Seconds that the model looks at. On the processor each second costs 25 ms, so there it fits the sentence."""
+    if samples >= (SHORT_S - 3) * 16000:
+        return 30
+    return min(SHORT_S, max(6, -(-samples // 16000) + 3)) if on_processor else SHORT_S
+
+
 def window(seconds: int) -> None:
     """How much sound the encoder looks at from now on."""
     import faster_whisper.transcribe as t
@@ -34,13 +41,15 @@ SLOW_S, SLOW_TIMES, PAUSE_S = 0.4, 2, 60.0
 
 class Ears:
     """The large model on the graphics card. If a game or another model fills
-    the card, the small model on the processor answers for a minute."""
+    the card, the small model on the processor answers, and the card gets a new try each minute."""
 
     def __init__(self, load, clock=time.monotonic):
-        self.load, self.clock = load, clock  # load(backup) -> model
+        self.load, self.clock = load, clock  # load(backup) -> model or None
         self.main, self.backup = load(False), None
         self.slow, self.until = 0, float("-inf")
         self.lock = threading.Lock()
+        if self.main is None and self._backup() is not None:
+            self.until = clock() + PAUSE_S
 
     def _backup(self):
         with self.lock:
@@ -48,8 +57,15 @@ class Ears:
                 self.backup = self.load(True)
             return self.backup
 
+    def _again(self) -> None:
+        self.main = self.main or self.load(False)
+
     def text(self, ask) -> str:
         """ask(model) -> text"""
+        if self.backup is not None and self.clock() >= self.until and self.main is None:
+            self.until = self.clock() + PAUSE_S
+            threading.Thread(target=self._again, daemon=True).start()  # takes seconds: not while you wait
+            return ask(self.backup)
         if self.clock() < self.until and self.backup is not None:
             return ask(self.backup)
         began = self.clock()
@@ -68,24 +84,29 @@ class Ears:
         return text
 
 
+def strange(text: str, language: str | None) -> bool:
+    """Chinese or Japanese signs in another language: the model did not understand a very short sentence."""
+    return language not in {None, "zh", "ja", "ko", "yue"} and any(ord(c) >= 0x3000 for c in text)
+
+
 def main(model_name: str) -> None:
     out = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)  # library chatter must not reach the protocol
+    import ctranslate2
     import numpy as np
     from faster_whisper import WhisperModel
 
-    device, error = "", ""
+    card, error = ctranslate2.get_cuda_device_count() > 0, ""
+    threads = min(8, max(4, (os.cpu_count() or 8) // 2))
 
     def load(backup: bool):
-        nonlocal device, error
-        if backup:
+        nonlocal error
+        name, device, compute = (BACKUP, "cpu", "int8") if backup else (model_name, "cuda", "int8_float16") if card else (model_name, "cpu", "int8")
+        if backup and not card:
+            return None  # there is nothing better to wait for
+        for attempt in (name, model_name) if backup else (name,):  # the small one may not be on this disk
             try:
-                return WhisperModel(BACKUP, device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True) if device == "cuda" else None
-            except Exception:
-                return None  # it is not on this disk
-        for device, compute in (("cuda", "int8_float16"), ("cpu", "int8")):
-            try:
-                model = WhisperModel(model_name, device=device, compute_type=compute, local_files_only=True)
+                model = WhisperModel(attempt, device=device, compute_type=compute, local_files_only=True, cpu_threads=threads)
                 list(model.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])  # loads the GPU kernels
                 return model
             except Exception as exc:
@@ -93,13 +114,14 @@ def main(model_name: str) -> None:
         return None
 
     ears = Ears(load)
-    if ears.main is None:
+    model = ears.main or ears.backup
+    if model is None:
         out.write(json.dumps({"error": error[:300]}) + "\n")
         return
-    out.write(json.dumps({"ready": device}) + "\n")
+    out.write(json.dumps({"ready": model.model.device}) + "\n")
     # A short noisy sentence is easily taken for another language: use the one of this desktop.
     language = os.environ.get("SKYCLAUDE_WHISPER_LANGUAGE") or (os.environ.get("LANG") or "")[:2].lower()
-    language = None if language == "auto" or language not in ears.main.supported_languages else language
+    language = None if language == "auto" or language not in model.supported_languages else language
     stdin = sys.stdin.buffer
     while header := stdin.readline():
         pcm = stdin.read(json.loads(header)["bytes"])
@@ -112,13 +134,17 @@ def main(model_name: str) -> None:
                 pass  # another version of faster-whisper: the normal speed
             segments, _ = model.transcribe(audio, language=language, beam_size=1, vad_filter=True, condition_on_previous_text=False,
                                            initial_prompt=os.environ.get("SKYCLAUDE_WHISPER_PROMPT") or None,
-                                           max_new_tokens=100 if seconds < 30 else None)
+                                           # One try, and no more words than fit into the time: unsure of "mute it", it says it 20 times.
+                                           **({"temperature": 0.0, "max_new_tokens": 12 + len(audio) * 8 // 16000} if seconds < 30 else {}))
             return " ".join(s.text.strip() for s in segments).strip()
 
         def ask(model) -> str:
-            short = len(audio) < (SHORT_S - 3) * 16000
-            text = words(model, SHORT_S if short else 30)
-            return words(model, 30) if short and repeats(text) else text
+            slow = model.model.device == "cpu"
+            seconds = fitting(len(audio), slow)
+            text = words(model, seconds)
+            if seconds < 30 and (repeats(text) or strange(text, language)):  # with more silence after it, it is sure
+                text = words(model, SHORT_S if slow and seconds < SHORT_S else 30)
+            return text
 
         try:
             reply = {"text": ears.text(ask)}

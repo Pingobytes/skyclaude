@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
 It needs no administrator rights. Allow the microphone for desktop apps in Settings > Privacy & security > Microphone.
 
-**The Windows version is new.** It was tested on one Windows 11 test machine with one screen: the installer, the button, speech from a sound file, apps, windows, typing, clicks, the stop key and the safety question. There, a stand-in gave the answers of Claude. Not tested yet: a logged-in Claude on Windows, a real microphone, several screens, Windows 10. Please [report](https://github.com/Pingobytes/skyclaude/issues) what does not work.
+**The Windows version is new.** It was tested on one Windows 11 test machine with one screen: the installer, the button, speech from 48 recordings, apps, windows, typing, clicks, sound, play and pause, dark mode, screenshots, new folders, the stop key and the safety question. There, a stand-in gave the answers of Claude. Not tested yet: a logged-in Claude on Windows, a real microphone, the brightness, a graphics card, several screens, Windows 10. Please [report](https://github.com/Pingobytes/skyclaude/issues) what does not work.
 
 ## Install on Linux
 
@@ -80,8 +80,8 @@ The round button in the corner:
 ## What it understands
 
 - **Simple steps at once.** "Open the calculator", "open YouTube", "search up cats on YouTube", "put it on the left half" and "scroll down" run on this computer, in milliseconds, also while Claude works on something else.
-- **Everyday requests, too.** Sound, microphone, music, brightness, dark mode, screenshots, tabs, zoom, "close this window", timers and reminders, the time in a city, sums, units, spelling, new folders and text files, the name of the song that plays, web searches for prices, news and opening times, and "type ..." into a text field. On Windows, volume, next and previous song, lock, windows and answers are local, but this is new and not yet tested there; the other system settings go to Claude.
-- **Voice without a wait.** The action comes about 0.15 s after your last word (recorded test voices, RTX 5070 Ti). Closing a window, locking and typing wait for a longer silence, so that a breath in the middle of a sentence cannot cause them.
+- **Everyday requests, too.** Sound, microphone, music, brightness, dark mode, screenshots, tabs, zoom, "close this window", timers and reminders, the time in a city, sums, units, spelling, new folders and text files, the name of the song that plays, web searches for prices, news and opening times, and "type ..." into a text field. On Windows, only the night light goes to Claude; a reminder there needs SkyClaude to stay open.
+- **Voice without a wait.** The action comes about 0.15 s after your last word (recorded test voices, RTX 5070 Ti). If a game or another model fills the graphics card, a small model on the processor takes over (0.2 s). On a Windows computer without such a card it is about 0.4 s. Closing a window, locking and typing wait for a longer silence, so that a breath in the middle of a sentence cannot cause them.
 - **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
 - **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
 - **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.

@@ -1,5 +1,5 @@
 """A full graphics card must not cost words."""
-from skyclaude.audio.whisper_worker import PAUSE_S, Ears, repeats
+from skyclaude.audio.whisper_worker import PAUSE_S, Ears, fitting, repeats, strange
 
 
 def ears(backup=True):
@@ -46,3 +46,27 @@ def test_no_backup_on_this_disk():
 
 def test_repeats():
     assert repeats("Go back. Go back.") and repeats("Next tab, next tab, next tab") and not repeats("Open the calculator") and not repeats("go back")
+
+
+def test_the_window_fits_the_sentence():
+    assert [fitting(int(s * 16000), True) for s in (0.5, 2.2, 5, 11.9, 12.1)] == [6, 6, 8, 15, 30]
+    assert [fitting(int(s * 16000), False) for s in (0.5, 11.9, 12.1)] == [15, 15, 30]
+
+
+def test_a_full_card_at_the_start_gets_a_new_try():
+    now, free = [0.0], [False]
+    e = Ears(lambda b: "small" if b else "large" if free[0] else None, clock=lambda: now[0])
+    assert e.text(lambda m: m) == "small"
+    free[0] = True
+    now[0] += PAUSE_S + 1
+    assert e.text(lambda m: m) == "small"  # it loads the large one in the meantime
+    for _ in range(100):
+        if e.main:
+            break
+        __import__("time").sleep(0.01)
+    now[0] += PAUSE_S + 1
+    assert e.text(lambda m: m) == "large"
+
+
+def test_strange_signs():
+    assert strange("租民", "en") and not strange("租民", "zh") and not strange("Zoom in, schön", "de") and not strange("租民", None)

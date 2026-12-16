@@ -38,7 +38,11 @@ if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
     }
 }
 & $whisper -I -c "from faster_whisper.utils import download_model as d; d('$model')"
-if ($LASTEXITCODE) { Write-Host "    the speech model is not complete; run this script again for the microphone" }
+$speech = $LASTEXITCODE
+if ($model -ne "small") {  # it answers when the graphics card is busy or full
+    & $whisper -I -c "from faster_whisper.utils import download_model as d; d('small')"
+}
+if ($speech) { Write-Host "    the speech model is not complete; run this script again for the microphone" }
 
 Step "Model for quick first steps (about 130 MB)"
 & $python -m skyclaude.guess

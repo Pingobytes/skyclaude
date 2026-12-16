@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes as C
+import threading
 import time
 from ctypes import wintypes as W
 
@@ -69,8 +70,24 @@ def _write(items: list[tuple[int, bytes]]) -> None:
         u.SetClipboardData(kind, h)
 
 
+_restoring: threading.Thread | None = None
+
+
+def _restore(old: list[tuple[int, bytes]], mine: int) -> None:
+    time.sleep(READ_S)
+    try:
+        with _Open():
+            if desk.user.GetClipboardSequenceNumber() == mine:  # nobody copied something new
+                _write(old)
+    except OSError:
+        pass
+
+
 def paste(text: str, press) -> bool:
-    """press() sends Ctrl+V. False: nothing was done, type the text."""
+    """press() sends Ctrl+V. The old clipboard comes back a moment later. False: nothing was done, type the text."""
+    global _restoring
+    if _restoring is not None:
+        _restoring.join()  # first the text before this one
     try:
         with _Open():
             old = _read()
@@ -82,12 +99,13 @@ def paste(text: str, press) -> bool:
         return False
     try:
         press()
-        time.sleep(READ_S)
     finally:
-        try:
-            with _Open():
-                if desk.user.GetClipboardSequenceNumber() == mine:  # nobody copied something new
-                    _write(old)
-        except OSError:
-            pass
+        _restoring = threading.Thread(target=_restore, args=(old, mine), name="skyclaude-clipboard")
+        _restoring.start()
     return True
+
+
+def settled() -> None:
+    """Wait until the clipboard is the user's again: before Ctrl+C, Ctrl+X and Ctrl+V."""
+    if _restoring is not None:
+        _restoring.join()

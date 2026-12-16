@@ -14,7 +14,7 @@ from ctypes import wintypes as W
 from ..act.events import OSEvent
 from ..linux.uinput import LOCK_CHECK_S, SAME_KEY_S, notches
 from . import desk
-from .clipboard import paste
+from .clipboard import paste, settled
 
 VK = {
     "return": 0x0D, "tab": 0x09, "space": 0x20, "delete": 0x08, "escape": 0x1B, "forwarddelete": 0x2E, "home": 0x24, "end": 0x23,
@@ -204,9 +204,9 @@ class SendInputBackend:
         self._button(button, False)
         return pressed
 
-    def click_at(self, x: float, y: float) -> None:
+    def click_at(self, x: float, y: float, pause: float = 0.002) -> None:
         self._refuse()
-        self._move(x, y, pause=0.002)
+        self._move(x, y, pause=pause)
         for down in (True, False):
             self._button("left", down)
             time.sleep(0.005)
@@ -233,6 +233,8 @@ class SendInputBackend:
             self._refuse()
         if ev.kind in {"key_down", "unicode"}:
             self._refuse_admin()
+        if ev.kind == "key_down" and ev.key in {"c", "x", "v", "insert"}:
+            settled()
         if ev.kind == "sleep":
             time.sleep(ev.ms / 1000.0)
         elif ev.kind in {"mouse_move", "mouse_drag", "mouse_down", "mouse_up"}:

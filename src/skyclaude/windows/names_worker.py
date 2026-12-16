@@ -15,7 +15,10 @@ from comtypes.gen import UIAutomationClient as U  # noqa: E402
 
 ROLES = {50000: "button", 50002: "check box", 50013: "radio button", 50007: "list item", 50011: "menu item", 50019: "page tab", 50005: "link",
          50024: "tree item", 50003: "combo box", 50004: "entry", 50031: "push button menu", 50029: "table cell"}
-RECT, KIND, NAME, ENABLED, OFFSCREEN = 30001, 30003, 30005, 30010, 30022
+RECT, KIND, NAME, ENABLED, OFFSCREEN, HELP, CLASS = 30001, 30003, 30005, 30010, 30022, 30013, 30012
+TOGGLES, TOGGLED, SELECTED, HAS_VALUE, READ_ONLY = 30041, 30086, 30079, 30043, 30046
+EDIT, DOCUMENT = 50004, 50030
+WRITERS = ("RichEdit", "_WwG", "Scintilla", "TermControl", "ConsoleWindowClass")  # text fields that do not say that they are one
 MAX_ITEMS = 400
 
 
@@ -34,9 +37,31 @@ class Reader:
         seen = uia.CreateAndCondition(uia.CreatePropertyCondition(ENABLED, True), uia.CreatePropertyCondition(OFFSCREEN, False))
         self.wanted = uia.CreateAndCondition(any_kind, seen)
         self.cache = uia.CreateCacheRequest()
-        for p in (RECT, KIND, NAME):
+        for p in (RECT, KIND, NAME, HELP, TOGGLES, TOGGLED, SELECTED):
             self.cache.AddProperty(p)
+        self.keyboard = uia.CreateCacheRequest()
+        for p in (KIND, CLASS, HAS_VALUE, READ_ONLY):
+            self.keyboard.AddProperty(p)
+        self.keyboard.AutomationElementMode = 0
         self.cache.AutomationElementMode = 0  # only the copied values, no live connection
+
+    def focus(self):
+        """"text" if a text field has the keyboard. Its text is not read."""
+        try:
+            e = self.uia.GetFocusedElementBuildCache(self.keyboard)
+            kind, cls = e.CachedControlType, e.CachedClassName or ""
+            field = kind == EDIT or (kind == DOCUMENT and e.GetCachedPropertyValue(HAS_VALUE))
+            return "text" if cls.startswith(WRITERS) or (field and not e.GetCachedPropertyValue(READ_ONLY)) else "other"
+        except (comtypes.COMError, ValueError):
+            return ""
+
+    @staticmethod
+    def state(e, kind):
+        if kind == 50013:
+            return "on" if e.GetCachedPropertyValue(SELECTED) else "off"
+        if kind == 50002 or e.GetCachedPropertyValue(TOGGLES):
+            return "on" if e.GetCachedPropertyValue(TOGGLED) == 1 else "off"
+        return ""
 
     def read(self, msg):
         began, out = time.monotonic(), []
@@ -44,13 +69,15 @@ class Reader:
         x0, y0, w0, h0 = msg["buffer"]
         for n in range(min(found.Length, 2 * MAX_ITEMS)):
             e = found.GetElement(n)
-            r, name = e.CachedBoundingRectangle, " ".join((e.CachedName or "").split())[:80]
+            kind = e.CachedControlType
+            r, name = e.CachedBoundingRectangle, " ".join((e.CachedName or (kind in {50003, EDIT} and e.CachedHelpText) or "").split())[:80]
             w, h = r.right - r.left, r.bottom - r.top
-            if name and w > 3 and h > 3 and x0 <= r.left + w / 2 < x0 + w0 and y0 <= r.top + h / 2 < y0 + h0:
-                out.append([ROLES.get(e.CachedControlType, "button"), name, r.left, r.top, w, h])
+            if (name or kind in {50003, EDIT}) and w > 3 and h > 3 and x0 <= r.left + w / 2 < x0 + w0 and y0 <= r.top + h / 2 < y0 + h0:
+                state = self.state(e, kind)
+                out.append(["toggle button" if state and kind == 50000 else ROLES.get(kind, "button"), name, r.left, r.top, w, h, state])
                 if len(out) >= MAX_ITEMS:
                     break
-        return {"n": msg["n"], "items": out, "ms": round((time.monotonic() - began) * 1000)}
+        return {"n": msg["n"], "items": out, "focus": self.focus(), "ms": round((time.monotonic() - began) * 1000)}
 
 
 def main():
