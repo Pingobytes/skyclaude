@@ -42,7 +42,7 @@ def status(value=None):
 focus = [""]  # "text" if a text field has the keyboard, else the role of what has it
 
 
-def walk(node, out, end, depth=0):
+def walk(node, out, end, depth=0, web=False):
     if depth > MAX_DEPTH or len(out) >= MAX_ITEMS or time.monotonic() > end:
         return
     try:
@@ -54,17 +54,18 @@ def walk(node, out, end, depth=0):
         role, name = node.get_role_name(), (node.get_name() or "").strip()
         if role in {"entry", "combo box"} and not name:
             name = (node.get_attributes() or {}).get("placeholder-text", "") or (node.get_description() or "")
-        if role in ROLES and (name or role in {"entry", "combo box"}) and node.get_state_set().contains(Atspi.StateType.ENABLED):
+        web = web or role == "document web"
+        if role in ROLES and not (web and role == "table cell") and (name or role in {"entry", "combo box"}) and node.get_state_set().contains(Atspi.StateType.ENABLED):
             e = node.get_extents(Atspi.CoordType.WINDOW)
             if e.width > 3 and e.height > 3:
                 out.append([role, " ".join(name.split())[:80], e.x, e.y, e.width, e.height,
                             ("on" if node.get_state_set().contains(Atspi.StateType.CHECKED) else "off") if role in STATES else ""])
-        if role in {"table", "tree table", "terminal", "document text"}:
+        if role in {"tree table", "terminal", "document text"} or (role == "table" and not web):
             return  # can have thousands of cells
         for i in range(min(node.get_child_count(), MAX_CHILDREN)):
             child = node.get_child_at_index(i)
             if child is not None:
-                walk(child, out, end, depth + 1)
+                walk(child, out, end, depth + 1, web)
     except GLib.Error:
         return  # it went away
 

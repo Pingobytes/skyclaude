@@ -146,7 +146,7 @@ class UInputBackend:
     def _key(self, name: str, down: bool) -> None:
         self.keyboard.write(self.e.EV_KEY, self.e.ecodes[key_name(name)], int(down))
         self.keyboard.syn()
-        time.sleep(0.004)
+        time.sleep(0.002)
 
     def _tap(self, name: str, shift: bool = False) -> None:
         if shift:
@@ -209,10 +209,10 @@ class UInputBackend:
         self.mouse.syn()
         return pressed
 
-    def click_at(self, x: float, y: float) -> None:
-        """One fast left click for `chase`: about 12 ms."""
+    def click_at(self, x: float, y: float, pause: float = 0.002) -> None:
+        """One fast left click: about 12 ms."""
         self._refuse_when_locked()
-        self._move(x, y, pause=0.002)
+        self._move(x, y, pause=pause)
         for down in (1, 0):
             self.mouse.write(self.e.EV_KEY, self.buttons["left"], down)
             self.mouse.syn()

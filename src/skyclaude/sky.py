@@ -275,6 +275,8 @@ class SkyExecutor(Executor):
 
     async def _execute(self, cmd: Command, frame) -> ExecResult:
         await self._make_room(cmd, frame)
+        if cmd.verb == "click" and self.live and frame is not None and cmd.args.get("button", "left") == "left" and not IS_WINDOWS:
+            return await self._quick_click(cmd, frame)
         if cmd.verb in {"type", "press"}:
             await self._arrival()
         if cmd.verb not in commands.SKY_VERBS:
@@ -283,6 +285,23 @@ class SkyExecutor(Executor):
         try:
             await getattr(self, f"_{cmd.verb}")(cmd, frame)
             res.injected = self.live
+        except Exception as exc:
+            res.error = str(exc) or type(exc).__name__
+        res.posted_t = self.clock.now()
+        return res
+
+    async def _quick_click(self, cmd: Command, frame) -> ExecResult:
+        """The normal click, without the pauses of a careful hand: 20 ms instead of 100."""
+        res = ExecResult(cmd)
+        try:
+            x, y = Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"])
+            for n in range(cmd.args.get("count") or 1):
+                if self.should_stop():
+                    raise RuntimeError("stopped")
+                if n:
+                    await asyncio.sleep(0.03)
+                self.backend.click_at(x, y, 0.010)
+            res.injected = True
         except Exception as exc:
             res.error = str(exc) or type(exc).__name__
         res.posted_t = self.clock.now()

@@ -14,8 +14,9 @@ CHOICES = {"check box", "radio button", "switch", "toggle button", "radio menu i
 HARMLESS = re.compile(
     r"(?:(?:go )?(?:next|back|forward|previous)(?: (?:page|month|year|step|day|week))?|(?:show|view|see|hide|less|more)(?: (?:more|less|all|details|options|info))?|"
     r"(?:more )?(?:details|options|information|info|tools|filters?)|search|find|filter|sort(?: by [\w ]{2,20})?|expand(?: all)?|collapse(?: all)?|"
-    r"zoom (?:in|out)|increase|decrease|plus|minus|add to (?:cart|basket|bag)|cancel|go back|not now|later|skip|undo|redo|refresh|reload|help|about|home|menu|"
-    r"overview|settings|preferences|contents|search tabs|new tab|minimi[sz]e|maximi[sz]e|restore|"
+    r"zoom (?:in|out)|increase|decrease|plus|minus|add (?:[\w .'-]{1,40} )?to (?:cart|basket|bag)|cancel|go back|not now|later|skip|undo|redo|refresh|reload|help|about|home|menu|"
+    r"overview|settings|preferences|contents|notifications|inbox|calendar|contacts|downloads|history|library|dashboard|members|reports|general|appearance|"
+    r"profile|messages|files|photos|notes|tasks|search tabs|new tab|minimi[sz]e|maximi[sz]e|restore|"
     r"[-+−–×÷*/=.,%()<>‹›«»]|\d{1,4}|[a-z]|one|two|three|four|five|six|seven|eight|nine|zero|add|subtract|multiply|divide|equals|decimal point|percentage|clear|all clear)",
     re.I)
 # A choice with one of these words can weaken the computer, share something or cost money.
@@ -25,6 +26,28 @@ DELICATE = re.compile(
     r"disable\w*|turn off|switch off|never|always|autostart|auto\w*|install\w*|update\w*|unknown|untrusted|script\w*|macro\w*|debug\w*|developer|location|camera|microphone|"
     r"track\w*|cookies?|payment|card|billing|premium|upgrade|trial|insurance|protection|express)\b", re.I)
 SYSTEM_WINDOWS = re.compile(r"settings|polkit|kcm|auth|install|discover|software|update|password|keepass|wallet|bank|konsole|terminal", re.I)
+
+
+# Named by the user or not: the model that checks the screen must see these.
+GRAVE = re.compile(
+    r"\b(?:delet\w*|remov\w*|eras\w*|trash|wipe|format|reset|buy|purchas\w*|pay\w*|checkout|order|transfer|wire|publish|post|tweet|subscri\w*|unsubscri\w*|"
+    r"uninstall|install\w*|update|upgrade|sign|log ?(?:in|out)|permanent\w*|accept|agree|allow|grant|permit|trust|approve|shar\w+|admin\w*|password|donate|book|reserve|"
+    r"bid|empty|clear|overwrite|replace|discard|shut|restart|power|disable|connect|pair|run|execute|confirm|ok|okay|yes|continue|proceed|all)\b", re.I)
+NEGATED = re.compile(r"\b(?:not|never|don'?t|doesn'?t|without|before|unless|until|except|but|only|first|ask|check with|draft|wait|if)\b", re.I)
+EXTRA = {"change", "now", "the", "my", "this", "it", "a", "an", "file", "setting", "to", "selected"}  # "Save changes" is "save it"
+
+
+def _words(text: str) -> set[str]:
+    return {re.sub(r"(?:es|s|e)$", "", w) for w in re.findall(r"[a-z]+", text.lower())}
+
+
+ADDED = {re.sub(r"(?:es|s|e)$", "", w) for w in EXTRA}
+
+
+def named(name: str, request: str, window: str) -> bool:
+    """The user said the words on this button: "... and archive it" and "Archive"."""
+    own = _words(name) - ADDED
+    return bool(own) and name.isascii() and not (GRAVE.search(name) or NEGATED.search(request) or SYSTEM_WINDOWS.search(window)) and own <= _words(request)
 
 
 def under(items: list, x: float, y: float):
@@ -50,5 +73,6 @@ def plain(item, window: str) -> bool:
 ENGLISH = re.compile(
     r"\b(?:the|a|an|my|me|of|to|for|in|on|with|and|or|no|yes|all|any|show|use|only|send me|daily|weekly|monthly|report|reports|newsletter|breakfast|lunch|dinner|"
     r"small|medium|large|red|green|blue|black|white|single|double|twin|one|two|three|first|second|left|right|top|bottom|morning|evening|afternoon|today|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december|"
     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|male|female|other|none|bold|italic|underline|case|word|words|wrap|grid|list|month|week|day|"
     r"gift|window|seat|aisle|vegetarian|vegan|standard|economy|adult|child|children|alerts?|reminders?|done|completed|email|phone|text|size|dark|light)\b", re.I)

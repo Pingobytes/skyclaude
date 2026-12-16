@@ -370,3 +370,17 @@ def test_chatter_is_not_for_me_and_gets_no_guess():
     brain = make(['done "not for me"'])
     assert asyncio.run(run_job(brain, Words("the game was great last night"))) == ("done", "not for me")
     assert brain.executor.ran == ['done "not for me"'] and len(brain.talk.asked) == 1
+
+
+def test_the_user_named_the_button():
+    from skyclaude.safety.plain import named
+
+    page = "chrome Tasks"
+    for name, request in (("Archive", "Archive all tasks that are overdue"), ("Save changes", "turn on the report and save it"),
+                          ("Send request", "Fill in the form. Then send the request."), ("Reply", "reply to Anna that I come")):
+        assert named(name, request, page), name
+    for name, request in (("Send", "write a mail to Anna but do not send it"), ("Send", "draft a reply, I send it later, don't send"),
+                          ("Delete", "delete the file"), ("Pay now", "pay the bill now"), ("Buy", "buy milk"), ("OK", "click ok"),
+                          ("Apply", "save it"), ("Send money", "send the message"), ("Allow", "allow it"), ("", "x"), ("Save changes", "change the color")):
+        assert not named(name, request, page), name
+    assert not named("Archive", "archive it", "org.kde.polkit-kde-authentication-agent-1 x")

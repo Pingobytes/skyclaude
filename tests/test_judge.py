@@ -89,3 +89,29 @@ def test_someone_who_waits_no_longer_is_left_out():
         assert "click 1 1" not in "".join(provider.log)
 
     asyncio.run(go())
+
+
+def test_a_late_answer_gets_a_second_try(monkeypatch):
+    from skyclaude.safety import judge as j
+
+    monkeypatch.setattr(j, "LATE_S", 0.02)
+
+    class Slow(Talk):
+        async def say(self, text, images=()):
+            if not self.log:  # the first question hangs
+                self.log.append(text)
+                await asyncio.sleep(5)
+            async for part in super().say(text, images):
+                yield part
+
+    class P(Provider):
+        async def converse(self, _system):
+            self.talks += 1
+            return Slow(self.answer, self.log)
+
+    async def go():
+        judge = Judge(P(lambda _t: "OK"), "rules")
+        await judge.warm()
+        return await asyncio.wait_for(judge.ask("", "click 1 1", None), 1)
+
+    assert asyncio.run(go()) == "OK"

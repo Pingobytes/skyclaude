@@ -13,6 +13,7 @@ from ..types import Frame
 
 LANES = 3
 GATHER_S = 0.03  # Claude writes the next lines this quickly
+LATE_S = 0.9  # most answers come in 0.6 s, some need 4 s: then a second conversation gets the same question
 TURNS = 8  # then a fresh conversation: old pictures must not count
 NOTE = "Judge only the action named here, on the picture of this message. Earlier messages are over."
 
@@ -38,6 +39,7 @@ class Judge:
         self.waiting: list[Ask] = []
         self.lanes: set[asyncio.Task] = set()
         self.questions = 0
+        self._filling: set[asyncio.Task] = set()
 
     async def warm(self) -> None:
         self.free = list(await asyncio.gather(*(self.provider.converse(self.system) for _ in range(LANES))))
@@ -64,7 +66,7 @@ class Judge:
             if not batch:
                 continue
             try:
-                answer = await self._question(batch)
+                answer = await self._first_answer(batch)
             except BaseException as exc:
                 for a in batch:
                     if not a.answer.done():
@@ -81,6 +83,37 @@ class Judge:
             for a in batch:
                 if not a.answer.done():
                     a.answer.set_result(answer)
+
+    async def _first_answer(self, batch: list[Ask]) -> str:
+        tries = [asyncio.ensure_future(self._question(batch))]
+        try:
+            done, _ = await asyncio.wait(tries, timeout=LATE_S)
+            if not done:
+                tries.append(asyncio.ensure_future(self._question(batch)))
+            error: BaseException | None = None
+            waiting = set(tries)
+            while waiting:
+                done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    if t.exception() is None:
+                        return t.result()
+                    error = t.exception()
+            raise error or RuntimeError("no answer")
+        finally:
+            for t in tries:
+                t.cancel()  # the conversation of a cancelled question is closed, see say()
+            await asyncio.gather(*tries, return_exceptions=True)
+            self._refill()
+
+    def _refill(self) -> None:
+        """Keep conversations ready after one was given up."""
+        async def more() -> None:
+            self.free.append(await self.provider.converse(self.system))
+
+        if len(self.free) + len(self.lanes) + len(self._filling) < LANES:
+            t = asyncio.ensure_future(more())
+            self._filling.add(t)
+            t.add_done_callback(lambda t: (self._filling.discard(t), t.cancelled() or t.exception()))
 
     async def _question(self, batch: list[Ask]) -> str:
         talk = self.free.pop() if self.free else None
