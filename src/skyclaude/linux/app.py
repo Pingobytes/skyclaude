@@ -1,11 +1,11 @@
-"""The SkyClaude app: a round button in the corner, and a window behind it. Runs in
-the system Python (PySide6). The button is gray when the microphone is off, red
+"""The SkyClaude app: a round button in the corner, and a window behind it. On Linux it
+runs in the system Python (PySide6), on Windows in the one of SkyClaude. The button is gray when the microphone is off, red
 when it listens and blue while Claude works. A click switches the microphone.
 
 usage: app.py COMMAND [ARGS...]   the command that starts SkyClaude. It gets typed
 requests on stdin and reports on stdout; lines with @ are for this window.
 """
-import fcntl
+import ctypes
 import os
 import re
 import signal
@@ -14,6 +14,8 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+WINDOWS = sys.platform == "win32"
+ASK = "" if WINDOWS else " If KDE asks, choose the screen to share."
 LOCK = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "skyclaude-app.lock"
 RESULT = re.compile(r"^(done|unverified|timeout|error|stopped by the user): ?(.*)")
 FIRST = "Type what SkyClaude must do, for example: open a browser"
@@ -24,6 +26,14 @@ PLACE = CONFIG / "button-place"  # where you dragged the button
 GRAY, RED, BLUE = "#7d8590", "#e5383b", "#1f6feb"
 SIZE = 60
 PLATFORM = os.environ.get("QT_QPA_PLATFORM")
+
+
+def keep_out_of_pictures(widget):
+    """Claude must not see the button and its messages. On Linux, KWin does this (kwin.app_window)."""
+    if WINDOWS:
+        f = ctypes.windll.user32.SetWindowDisplayAffinity
+        f.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        f(int(widget.winId()), 0x11)  # WDA_EXCLUDEFROMCAPTURE
 
 
 class Button(QtWidgets.QWidget):
@@ -212,6 +222,8 @@ class App(QtWidgets.QWidget):
         self.child.readyReadStandardOutput.connect(self.read)
         self.child.finished.connect(self.ended)
         self.orb.show()
+        for w in (self.orb, self.bubble):
+            keep_out_of_pictures(w)
         self.start()
 
     # ------------------------------------------------------------ round button
@@ -251,7 +263,10 @@ class App(QtWidgets.QWidget):
         for w in (self, self.orb, self.bubble):
             w.hide()
         if self.child.state() != QtCore.QProcess.ProcessState.NotRunning:
-            os.kill(self.child.processId(), signal.SIGINT)
+            if WINDOWS:
+                self.say("quit")
+            else:
+                os.kill(self.child.processId(), signal.SIGINT)
             if not self.child.waitForFinished(4000):
                 self.child.kill()
                 self.child.waitForFinished(1000)
@@ -268,17 +283,18 @@ class App(QtWidgets.QWidget):
         env = QtCore.QProcessEnvironment.systemEnvironment()
         env.insert("SKYCLAUDE_APP", str(os.getpid()))
         env.insert("PYTHONUNBUFFERED", "1")
+        env.insert("PYTHONUTF8", "1")
         # The apps that SkyClaude starts must not get the platform of this window.
         env.remove("QT_QPA_PLATFORM")
         if PLATFORM is not None:
             env.insert("QT_QPA_PLATFORM", PLATFORM)
-        env.insert("PATH", f"{Path.home()}/.local/bin:{env.value('PATH')}")
+        env.insert("PATH", f"{Path.home() / '.local/bin'}{os.pathsep}{env.value('PATH')}")
         self.child.setProcessEnvironment(env)
         self.ready, self.last_error = False, ""
         self.enable()
-        self.status.setText("Starting… If KDE asks, choose the screen to share.")
+        self.status.setText("Starting…" + ASK)
         self.ear.setText("")
-        self.bubble.say("SkyClaude starts… If KDE asks, choose the screen to share.", 8)
+        self.bubble.say("SkyClaude starts…" + ASK, 8)
         self.child.start(self.command[0], [*self.command[1:], *([] if MIC_OFF.exists() else ["--listen"])])
         self.paint()
 
@@ -398,28 +414,62 @@ class App(QtWidgets.QWidget):
         self.bubble.say(self.status.text() if self.last_error else "SkyClaude is off. Click the button to start it.", 12)
 
 
-def main():
-    lock = open(LOCK, "a+")  # held until this process ends
+def only_one():
+    """True if SkyClaude is not open yet. Else the open one shows its window."""
+    import fcntl
+
+    global lock  # held until this process ends
+    lock = open(LOCK, "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:  # a second click on the icon: show the window that is open
         lock.seek(0)
         os.kill(int(lock.read().strip()), signal.SIGUSR1)
-        return
+        return False
     lock.truncate(0)
     lock.write(str(os.getpid()))
     lock.flush()
     fcntl.fcntl(lock, fcntl.F_SETFD, fcntl.FD_CLOEXEC)
+    return True
+
+
+def only_one_on_windows():
+    """The same with a local pipe that only this user can open."""
+    from PySide6 import QtNetwork
+
+    global server
+    name = f"skyclaude-app-{os.environ.get('USERNAME', '')}"
+    ctypes.windll.user32.AllowSetForegroundWindow(-1)  # the click on the icon lets only us come to the front: pass it on
+    other = QtNetwork.QLocalSocket()
+    other.connectToServer(name)
+    if other.waitForConnected(500):
+        return False
+    server = QtNetwork.QLocalServer()
+    server.setSocketOptions(QtNetwork.QLocalServer.SocketOption.UserAccessOption)
+    server.listen(name)
+    return True
+
+
+def main():
+    if WINDOWS:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SkyClaude")  # its own icon in the task bar
+    elif not only_one():
+        return
     if os.environ.get("DISPLAY"):  # a Wayland window cannot stay on top or choose its place; KWin shows X11 windows, too
         os.environ["QT_QPA_PLATFORM"] = "xcb;wayland"
     app = QtWidgets.QApplication(sys.argv[:1])
+    if WINDOWS and not only_one_on_windows():
+        return
     app.setQuitOnLastWindowClosed(False)
     app.setDesktopFileName("skyclaude")
     app.setWindowIcon(QtGui.QIcon(str(Path(__file__).with_name("skyclaude.svg"))))
     window = App(sys.argv[1:])
+    if WINDOWS:
+        server.newConnection.connect(window.open_window)
+    else:
+        signal.signal(signal.SIGUSR1, lambda *_: window.open_window())
     signal.signal(signal.SIGTERM, lambda *_: window.quit())
     signal.signal(signal.SIGINT, lambda *_: window.quit())
-    signal.signal(signal.SIGUSR1, lambda *_: window.open_window())
     beat = QtCore.QTimer(interval=300)  # lets Python see signals
     beat.timeout.connect(lambda: None)
     beat.start()

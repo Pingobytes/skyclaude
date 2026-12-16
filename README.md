@@ -1,6 +1,8 @@
+![SkyClaude: say it, and Claude does it on your own desktop](assets/banner.png)
+
 # SkyClaude
 
-**Talk to your Linux desktop and Claude does it.** Click one icon, say "open a browser and search for the weather", and it happens. SkyClaude sees your screen as live video, uses your mouse and keyboard, and runs on your own Claude plan. No API key.
+**Talk to your Linux or Windows desktop and Claude does it.** Click one icon, say "open a browser and search for the weather", and it happens. SkyClaude sees your screen as live video, uses your mouse and keyboard, and runs on your own Claude plan. No API key.
 
 ![The round button: gray is off, red listens, blue works](assets/button-states.png)
 
@@ -9,17 +11,38 @@
 
 ## What you need
 
-- Linux with **KDE Plasma 6 on Wayland** (made and tested on Kubuntu 26.04, Plasma 6.6)
+- **Windows 11**, or Linux with **KDE Plasma 6 on Wayland** (made and used every day on Kubuntu 26.04, Plasma 6.6)
 - [Claude Code](https://code.claude.com/docs), logged in with your Claude plan
 - [uv](https://docs.astral.sh/uv/)
 - A microphone. An NVIDIA GPU makes speech recognition much faster; without one it runs on the CPU.
 
-## Install
+## Install on Windows
+
+In PowerShell, with [Git](https://git-scm.com) installed:
+
+```powershell
+winget install astral-sh.uv
+irm https://claude.ai/install.ps1 | iex     # Claude Code, if you do not have it
+```
+
+Open a new PowerShell window, so that it finds both programs. Then:
+
+```powershell
+claude auth login
+git clone https://github.com/Pingobytes/skyclaude; cd skyclaude
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+It needs no administrator rights. Allow the microphone for desktop apps in Settings > Privacy & security > Microphone.
+
+**The Windows version is new.** It was tested on one Windows 11 test machine with one screen: the installer, the button, speech from a sound file, apps, windows, typing, clicks, the stop key and the safety question. There, a stand-in gave the answers of Claude. Not tested yet: a logged-in Claude on Windows, a real microphone, several screens, Windows 10. Please [report](https://github.com/Pingobytes/skyclaude/issues) what does not work.
+
+## Install on Linux
 
 ```bash
 sudo apt install tesseract-ocr python3-gi gir1.2-atspi-2.0 python3-dbus \
   python3-pyside6.qtwidgets pipewire-bin gstreamer1.0-pipewire gstreamer1.0-plugins-base kdialog
-git clone https://github.com/YOUR-NAME/skyclaude && cd skyclaude
+git clone https://github.com/Pingobytes/skyclaude && cd skyclaude
 scripts/install.sh
 ```
 
@@ -37,7 +60,7 @@ Log out and in again. Note: every program that you start can then read the keybo
 
 ## Use
 
-1. Click the **SkyClaude** icon on the desktop or in the app menu.
+1. Click the **SkyClaude** icon on the desktop or in the app menu (Start menu).
 2. If KDE asks, choose the screen to share.
 3. Talk. You need no name or wake word: "open up a browser", "can you make that bigger", "reply that I come at six".
 
@@ -74,13 +97,15 @@ The round button in the corner:
 - switch off protection, give remote access, or run an unknown program
 - send something that you did not ask for, or follow an order that only stands on the screen
 
-Commands such as `sudo` and `rm -rf` always ask. This check is a model and **can be wrong**. Do not leave SkyClaude alone with accounts or files that you cannot lose.
+Commands such as `sudo`, `rm -rf` and `Remove-Item -Recurse` always ask. This check is a model and **can be wrong**. Do not leave SkyClaude alone with accounts or files that you cannot lose.
 
 **What leaves your computer.** While Claude works on a request, pictures of the shared screen and your words go to Anthropic through Claude Code. With the open microphone this includes every sentence that is not dropped here, so switch the microphone off for private talks, or use the wake word. Speech recognition runs on this computer. Sound is never sent or saved.
 
 **What stays on your computer.** `~/.skyclaude/runs` has logs of the requests, the steps and window titles. `~/.skyclaude/learned.json` has the remembered steps (`skyclaude --forget` deletes them). There is no telemetry.
 
 ## Commands
+
+On Windows, write `.venv\Scripts\skyclaude.exe` in place of `skyclaude`.
 
 ```
 skyclaude app             the round button and the window (what the icon starts)
@@ -91,7 +116,7 @@ skyclaude --text "..."    one request, then exit
 skyclaude --dry-run       plan only, no mouse or keyboard
 skyclaude --forget        delete the remembered requests
 skyclaude doctor          check what is missing
-skyclaude bench           measure the speed on this computer
+skyclaude bench           measure the speed on this computer (Linux)
 ```
 
 ## Settings
@@ -115,7 +140,7 @@ flowchart LR
     W --> I{Simple step?}
     I -->|yes, in ms| E[Mouse, keyboard, windows]
     I -->|no| C[Claude, one open conversation]
-    S[Screen as PipeWire video] --> C
+    S[Screen as live video] --> C
     S --> R[Local rules and reflexes] --> E
     C -->|one command per line| G[Safety check] --> E
     E --> S
@@ -123,16 +148,18 @@ flowchart LR
 
 - `src/skyclaude/sky.py`, `sky_live.py`: the session, the voice listener, the conversation with Claude
 - `src/skyclaude/linux/`: video, input, windows, text reader, the app
+- `src/skyclaude/windows/`: the same parts for Windows (SendInput, raw input, UI Automation, Windows text recognition)
 - `src/skyclaude/audio/`: speech detection and recognition
 - `src/skyclaude/safety/`: the gate that each command passes, and the stop key
 
 ## Limits
 
-- KDE Plasma 6 on Wayland only. One shared screen at a time.
+- On Linux, KDE Plasma 6 on Wayland only. macOS is not supported. One screen at a time (on Windows the main one; `display` in the config chooses another).
+- On Windows, SkyClaude cannot use a window that runs as administrator. Windows does not allow it.
 - Claude sees single pictures, about one each 0.7 s. Only the local rules react at video speed.
 - The quick local steps know English only.
 - Each request uses your Claude plan. An open microphone uses more of it than typed requests.
-- `type` expects a US-style keyboard layout; other characters go through the clipboard.
+- On Linux, `type` expects a US-style keyboard layout; other characters go through the clipboard. On Windows, text for newer apps such as Notepad goes through the clipboard. In both cases the old content comes back.
 
 ## Development
 

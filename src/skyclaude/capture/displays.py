@@ -1,6 +1,7 @@
-"""Display enumeration and cursor position: Quartz on macOS, KWin on Linux."""
+"""Display enumeration and cursor position: Quartz on macOS, KWin on Linux, user32 on Windows."""
 from __future__ import annotations
 
+from ..desktop import IS_WINDOWS
 from ..linux import IS_LINUX
 from ..types import DisplayGeometry
 
@@ -12,8 +13,8 @@ def _quartz():
 
 
 def list_displays() -> list[DisplayGeometry]:
-    if IS_LINUX:
-        from ..linux import kwin
+    if IS_LINUX or IS_WINDOWS:
+        from ..desktop import kwin
 
         return kwin.list_displays()
     Q = _quartz()
@@ -44,8 +45,8 @@ def list_displays() -> list[DisplayGeometry]:
 
 
 def cursor_position() -> tuple[float, float]:
-    if IS_LINUX:
-        from ..linux import kwin
+    if IS_LINUX or IS_WINDOWS:
+        from ..desktop import kwin
 
         return kwin.cursor_position()
     Q = _quartz()

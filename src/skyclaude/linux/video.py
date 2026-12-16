@@ -133,11 +133,7 @@ class LiveVideo:
     def start(self, timeout: float = 120.0) -> "LiveVideo":
         """Start the stream. The first time, KDE asks which screen to share."""
         self.token.parent.mkdir(parents=True, exist_ok=True)
-        fd, self._shm = tempfile.mkstemp(prefix="skyclaude-", dir=os.environ.get("XDG_RUNTIME_DIR"))
-        self._fd = fd
-        self._proc = subprocess.Popen(
-            [SYSTEM_PYTHON, "-I", str(WORKER), str(self.token), str(self.max_edge), self._shm],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self._proc = self._spawn()
         threading.Thread(target=self._read, name="skyclaude-video", daemon=True).start()
         threading.Thread(target=self._encode, name="skyclaude-encode", daemon=True).start()
         if not self._ready.wait(timeout):
@@ -146,6 +142,21 @@ class LiveVideo:
             self.stop()
             raise RuntimeError(self.error)
         return self
+
+    asks = True  # the system asks which screen to share
+
+    def _spawn(self) -> subprocess.Popen:
+        self._fd, self._shm = tempfile.mkstemp(prefix="skyclaude-", dir=os.environ.get("XDG_RUNTIME_DIR"))
+        return subprocess.Popen(
+            [SYSTEM_PYTHON, "-I", str(WORKER), str(self.token), str(self.max_edge), self._shm],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def _map(self, size: int):
+        return mmap.mmap(self._fd, size, access=mmap.ACCESS_READ)
+
+    def _clean(self) -> None:
+        os.close(self._fd)
+        os.unlink(self._shm)
 
     def stop(self) -> None:
         self._stop.set()
@@ -159,8 +170,7 @@ class LiveVideo:
                 self._proc.kill()
                 self._proc.wait()
             self._proc = None
-            os.close(self._fd)
-            os.unlink(self._shm)
+            self._clean()
 
     # ----------------------------------------------------------------- frames
     def _read(self) -> None:
@@ -174,7 +184,7 @@ class LiveVideo:
                 s = msg["stream"]
                 self.display = DisplayGeometry(1, s["x"], s["y"], s["width"], s["height"], 1.0)
                 size, n = (s["w"], s["h"]), s["w"] * s["h"] * 3
-                view = memoryview(mmap.mmap(self._fd, n * s["slots"], prot=mmap.PROT_READ))
+                view = memoryview(self._map(n * s["slots"]))
                 if self.eyes is not None:
                     self.eyes.stream({"path": self._shm, **s["gray"]})
                 continue

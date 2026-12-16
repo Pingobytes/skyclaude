@@ -4,10 +4,10 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from io import BytesIO
-from tempfile import TemporaryDirectory
 
 import pytest
 from PIL import Image
+from conftest import socket_dir
 from websockets.asyncio.server import unix_serve
 from websockets.asyncio.client import unix_connect
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -45,7 +45,7 @@ async def until(ws, kind, **fields):
 @asynccontextmanager
 async def client(mode="dry-run"):
     hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
-    with TemporaryDirectory(dir="/tmp") as tmp:
+    with socket_dir() as tmp:
         path = tmp + "/ws"
         async with (
             unix_serve(hub.websocket, path),
@@ -232,7 +232,7 @@ def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    with TemporaryDirectory(dir="/tmp") as directory:
+    with socket_dir() as directory:
         asyncio.run(run())
 
 

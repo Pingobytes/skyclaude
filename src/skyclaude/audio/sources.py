@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from ..linux import IS_LINUX
+from ..proc import end
 
 CHUNK_MS = 30
 
@@ -75,9 +76,7 @@ async def _pipewire_chunks(rate: int, chunk_ms: int) -> AsyncIterator[bytes]:
     except asyncio.IncompleteReadError as exc:
         raise RuntimeError("the microphone stream stopped (pw-record)") from exc
     finally:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.wait()
+        await end(proc)
 
 
 async def mic_chunks(rate: int = 16000, chunk_ms: int = CHUNK_MS) -> AsyncIterator[tuple[bytes, int]]:

@@ -46,7 +46,7 @@ class Eyes:
         threading.Thread(target=self._read, name="skyclaude-eyes", daemon=True).start()
         if not self._ready.wait(timeout) or self.proc.poll() is not None:
             self.stop()
-            raise RuntimeError("the local text reader did not start (needs tesseract-ocr, numpy and opencv-python-headless)")
+            raise RuntimeError("the local text reader did not start (run: skyclaude doctor)")
         return self
 
     def stop(self) -> None:

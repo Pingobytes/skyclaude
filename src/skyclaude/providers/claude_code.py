@@ -15,12 +15,14 @@ import json
 import os
 import shutil
 import tempfile
+from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
+from ..proc import end
 from ._http import on_close
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
-KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
+KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH"}
 PLAN_SOURCES = {None, "none", "oauth"}  # anything else is a billed API key
 REPLY_TIMEOUT_S = 60.0
 LINE_LIMIT = 16 * 1024 * 1024
@@ -33,6 +35,16 @@ def command(binary: str, model: str, system: str) -> list[str]:
         "--safe-mode", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--no-chrome",
         "--permission-prompts", "none", "--no-session-persistence",
     ]
+
+
+def find_claude() -> str | None:
+    """The program itself. On Windows, npm makes a claude.cmd; cmd.exe would break our long arguments."""
+    found = shutil.which("claude")
+    if found and Path(found).suffix.lower() in {".cmd", ".bat", ".ps1"}:
+        package = Path(found).parent / "node_modules/@anthropic-ai/claude-code"
+        real = next((p for p in (package / "bin/claude.exe", Path.home() / ".local/bin/claude.exe") if p.exists()), None)
+        return str(real) if real else None
+    return found
 
 
 def child_env(env: dict[str, str]) -> dict[str, str]:
@@ -59,7 +71,7 @@ class ClaudeCodeProvider:
     def __init__(self, model: str, binary: str | None = None, spares: int = 1):
         self.model = model
         self.name = f"claude-code:{model}"
-        self.binary = binary or shutil.which("claude")
+        self.binary = binary or find_claude()
         self.timing = StreamTiming()
         self.spares = spares  # warm processes to keep (about 165 MB each)
         self._pool: list[tuple[str, asyncio.subprocess.Process]] = []
@@ -80,13 +92,13 @@ class ClaudeCodeProvider:
             prompt, proc = self._pool.pop(0)
             if prompt == system and proc.returncode is None:
                 return proc
-            await _end(proc)
+            await end(proc)
         return await self._spawn(system)
 
     async def _warm(self, system: str) -> None:
         proc = await self._spawn(system)
         if self._closed:
-            await _end(proc)
+            await end(proc)
         else:
             self._pool.append((system, proc))
 
@@ -115,7 +127,7 @@ class ClaudeCodeProvider:
             await self._talks.pop().close()
         await asyncio.gather(*self._warming, return_exceptions=True)
         while self._pool:
-            await _end(self._pool.pop()[1])
+            await end(self._pool.pop()[1])
         self._closed = False
 
     async def stream(
@@ -139,7 +151,7 @@ class ClaudeCodeProvider:
             async for text in self._read(proc, timing):
                 yield text
         finally:
-            await _end(proc)
+            await end(proc)
         timing.mark_done()
 
     async def _read(self, proc, timing: StreamTiming) -> AsyncIterator[str]:
@@ -172,6 +184,8 @@ class ClaudeCodeProvider:
                 timing.output_tokens = usage.get("output_tokens")
                 if ev.get("is_error"):
                     # For example: not signed in, or the plan's usage limit is reached.
+                    if "not logged in" in str(ev.get("result")).lower():
+                        raise ProviderError("Claude Code is not logged in. Open a terminal and run: claude auth login")
                     raise ProviderError(f"Claude Code: {str(ev.get('result') or ev.get('subtype'))[:300]}")
                 return
 
@@ -215,16 +229,7 @@ class Conversation:
     async def close(self) -> None:
         if self in self.provider._talks:
             self.provider._talks.remove(self)
-        await _end(self.proc)
-
-
-async def _end(proc) -> None:
-    if proc.returncode is None:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-    await proc.wait()
+        await end(self.proc)
 
 
 def create(model: str, config) -> ClaudeCodeProvider:

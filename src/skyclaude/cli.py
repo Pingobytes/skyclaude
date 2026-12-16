@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import Config, load_config, split_spec
+from .desktop import IS_WINDOWS, part
 from .linux import IS_LINUX
 
 DEFAULT_PING_MODELS = {
@@ -194,7 +195,7 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
         fixes.append("No model is reachable: no API key in the environment and no local server running. Pick one: "
                      "use your Claude plan with --provider claude-code:sonnet (sign in with: claude auth login), or "
                      "export OPENROUTER_API_KEY=... (one key, many models), "
-                     + ("" if IS_LINUX else "or paste a key in SkyClaude.app > Settings > Models, ") +
+                     + ("" if IS_LINUX or IS_WINDOWS else "or paste a key in SkyClaude.app > Settings > Models, ") +
                      "or start Ollama (ollama serve). To try it with no model at all: "
                      "skyclaude run --provider fake:demo --text hi")
     elif not _vendor_has_key(cfg, cfg.provider):
@@ -252,8 +253,8 @@ def cmd_doctor(args) -> int:
     cfg = _config_from_args(args)
     print(f"skyclaude {__version__} doctor\n")
     linux_fixes: list[str] = []
-    if IS_LINUX:
-        from .linux.doctor import checks
+    if IS_LINUX or IS_WINDOWS:
+        checks = part("doctor").checks
 
         print("Setup:")
         rows = checks()
@@ -289,7 +290,7 @@ def cmd_doctor(args) -> int:
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}")
     brain_up = _port_open("127.0.0.1", 8765)
     print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else
-          "not running (" + ("not needed for skyclaude run" if IS_LINUX else "SkyClaude.app starts one by itself")
+          "not running (" + ("not needed for skyclaude run" if IS_LINUX or IS_WINDOWS else "SkyClaude.app starts one by itself")
           + "; by hand: skyclaude serve)"))
     if args.ping:
         print("\nPing (tiny text request, a fraction of a cent each):")
@@ -302,7 +303,7 @@ def cmd_doctor(args) -> int:
     up = {v for v, s in local if s.startswith("reachable")}
     if claude_ok:
         up.add("claude-code")
-    fixes = linux_fixes + doctor_fixes([] if IS_LINUX else perms, keys, up, cfg, _host_app())
+    fixes = linux_fixes + doctor_fixes([] if IS_LINUX or IS_WINDOWS else perms, keys, up, cfg, _host_app())
     if point_fix:
         fixes.append(point_fix)
     for note in doctor_notes(cfg):

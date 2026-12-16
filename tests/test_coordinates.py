@@ -9,6 +9,7 @@ import asyncio
 
 import pytest
 
+from skyclaude.desktop import IS_WINDOWS
 from skyclaude.linux import IS_LINUX
 from skyclaude.brain import Brain, BrainConfig, system_prompt
 from skyclaude.capture.ring import FrameRing
@@ -133,7 +134,7 @@ def test_prompt_names_the_grid_only_for_grid_models():
 
 def test_prompt_uses_menus_by_keyboard_and_its_keys_parse():
     for space in (PIXELS, NORM1000):
-        assert ("menus" if IS_LINUX else "never by clicking the menu bar") in system_prompt(space)
+        assert ("menus" if IS_LINUX or IS_WINDOWS else "never by clicking the menu bar") in system_prompt(space)
     for line in ("press cmd+shift+/", "press cmd+,", "press down", "press return"):
         assert isinstance(parse_line(line), Command), line
 

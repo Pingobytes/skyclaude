@@ -1,5 +1,6 @@
 """The live conversation without a screen, a model or real input."""
 import asyncio
+import sys
 import time
 from io import BytesIO
 from types import SimpleNamespace
@@ -23,10 +24,10 @@ from skyclaude.types import Frame
 def sky_commands(monkeypatch):
     before = set(commands.MUTATING)
     sky.enable_commands()
-    monkeypatch.setattr("skyclaude.linux.kwin.windows", lambda: [])
-    monkeypatch.setattr("skyclaude.linux.kwin.pointer", lambda: (1, 1))
-    monkeypatch.setattr("skyclaude.linux.kwin.active_id", lambda: "a")
-    monkeypatch.setattr("skyclaude.linux.kwin.active_window", lambda: ("kcalc", "KCalc"))
+    monkeypatch.setattr("skyclaude.desktop.kwin.windows", lambda: [])
+    monkeypatch.setattr("skyclaude.desktop.kwin.pointer", lambda: (1, 1))
+    monkeypatch.setattr("skyclaude.desktop.kwin.active_id", lambda: "a")
+    monkeypatch.setattr("skyclaude.desktop.kwin.active_window", lambda: ("kcalc", "KCalc"))
     yield
     commands.sky_enabled = False
     commands.MUTATING.clear()
@@ -290,6 +291,7 @@ def test_a_command_line_typed_inside_is_not_a_request(monkeypatch):
     assert asked == ["show the sound settings"] and voice == [True, False] and len(said) == 2
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the icon of Linux")
 def test_the_icon_starts_the_window(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

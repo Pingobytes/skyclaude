@@ -11,6 +11,8 @@ import os
 import time
 from pathlib import Path
 
+from ..desktop import IS_WINDOWS, language
+from ..proc import end
 from ..providers._http import on_close
 from .sources import resample
 
@@ -21,8 +23,24 @@ WORKER = Path(__file__).with_name("whisper_worker.py")
 
 def whisper_python() -> str | None:
     env = os.environ.get("SKYCLAUDE_WHISPER_PYTHON")
-    path = Path(env) if env else Path.home() / ".local/share/uv/tools/whisper-ctranslate2/bin/python"
+    if env:
+        path = Path(env)
+    elif IS_WINDOWS:
+        path = Path(os.environ.get("APPDATA", "")) / "uv/tools/whisper-ctranslate2/Scripts/python.exe"
+    else:
+        path = Path.home() / ".local/share/uv/tools/whisper-ctranslate2/bin/python"
     return str(path) if path.exists() else None
+
+
+def _environment(python: str) -> dict[str, str]:
+    env = {**os.environ}
+    env.setdefault("SKYCLAUDE_WHISPER_LANGUAGE", language())
+    if IS_WINDOWS:
+        libs = sorted(Path(python).parent.parent.glob("Lib/site-packages/nvidia/*/bin"))
+        env["PATH"] = os.pathsep.join([*map(str, libs), env.get("PATH", "")])
+    else:
+        env["LD_LIBRARY_PATH"] = _cuda_path(python)
+    return env
 
 
 def _cuda_path(python: str) -> str:
@@ -60,7 +78,7 @@ class LocalWhisper:
         if python is None:
             raise RuntimeError("faster-whisper is not installed: uv tool install whisper-ctranslate2")
         self._proc = await asyncio.create_subprocess_exec(
-            python, "-I", str(WORKER), self.model, env={**os.environ, "LD_LIBRARY_PATH": _cuda_path(python)},
+            python, "-I", str(WORKER), self.model, env=_environment(python),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         on_close(self.aclose)
         try:
@@ -86,9 +104,8 @@ class LocalWhisper:
 
     async def aclose(self) -> None:
         proc, self._proc = self._proc, None
-        if proc is not None and proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        if proc is not None:
+            await end(proc)
 
 
 _shared: dict[str, LocalWhisper] = {}

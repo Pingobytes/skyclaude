@@ -35,14 +35,46 @@ def norm(word: str) -> str:
     return re.sub(r"^[^\w%+]+|[^\w%+]+$", "", word.lower()).translate(LOOKALIKE)
 
 
-class Reader:
+class WindowsReader:
+    """The text recognition that comes with Windows."""
+
+    def __init__(self) -> None:
+        from winrt.windows.globalization import Language
+        from winrt.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.security.cryptography import CryptographicBuffer
+
+        self.engine = OcrEngine.try_create_from_language(Language("en-US")) or OcrEngine.try_create_from_user_profile_languages()
+        if self.engine is None:
+            raise RuntimeError("Windows has no text recognition for English")
+        self.bitmap = lambda g: SoftwareBitmap.create_copy_with_alpha_from_buffer(
+            CryptographicBuffer.create_from_byte_array(np.ascontiguousarray(g).tobytes()), BitmapPixelFormat.GRAY8, g.shape[1], g.shape[0], BitmapAlphaMode.IGNORE)
+
+    def read(self, gray, x0: int, y0: int, zoom: int = 1) -> list[tuple]:
+        if gray.shape[0] < 8 or gray.shape[1] < 8:
+            return []
+        edge = 0
+        if min(gray.shape) * zoom < 48:  # it finds nothing in a very small picture
+            edge = 24
+            gray = cv2.copyMakeBorder(gray, edge, edge, edge, edge, cv2.BORDER_REPLICATE)
+        if zoom > 1:
+            gray = cv2.resize(gray, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
+        out = []
+        for line in self.engine.recognize_async(self.bitmap(gray)).get().lines:
+            for word in line.words:
+                r = word.bounding_rect
+                out.append((word.text, x0 + round(r.x / zoom) - edge, y0 + round(r.y / zoom) - edge, round(r.width / zoom), round(r.height / zoom)))
+        return out
+
+
+class TesseractReader:
     """One Tesseract handle."""
 
     lib = None
 
     def __init__(self) -> None:
-        if Reader.lib is None:
-            L = Reader.lib = C.CDLL("libtesseract.so.5")
+        if TesseractReader.lib is None:
+            L = TesseractReader.lib = C.CDLL("libtesseract.so.5")
             L.TessBaseAPICreate.restype = C.c_void_p
             L.TessBaseAPIInit3.argtypes = [C.c_void_p, C.c_char_p, C.c_char_p]
             L.TessBaseAPISetImage.argtypes = [C.c_void_p, C.c_char_p] + [C.c_int] * 4
@@ -78,6 +110,9 @@ class Reader:
             if len(f) == 12 and f[0] == "5" and float(f[10]) >= 35 and f[11].strip():
                 out.append((f[11], x0 + int(f[6]) // zoom, y0 + int(f[7]) // zoom, int(f[8]) // zoom, int(f[9]) // zoom))
         return out
+
+
+Reader = WindowsReader if sys.platform == "win32" else TesseractReader
 
 
 class Eyes:
@@ -291,10 +326,14 @@ def main() -> None:
         wake.clear()
         while orders and "stream" in orders[0]:
             stream = orders.pop(0)["stream"]
-            fd = os.open(stream["path"], os.O_RDONLY)
             size = stream["w"] * stream["h"]
-            view = mmap.mmap(fd, stream["offset"] + size * stream["slots"], prot=mmap.PROT_READ)
-            os.close(fd)
+            total = stream["offset"] + size * stream["slots"]
+            if sys.platform == "win32":
+                view = mmap.mmap(-1, total, tagname=stream["path"], access=mmap.ACCESS_READ)
+            else:
+                fd = os.open(stream["path"], os.O_RDONLY)
+                view = mmap.mmap(fd, total, access=mmap.ACCESS_READ)
+                os.close(fd)
         frame = newest[0]
         if frame is not None and view is not None and frame[0] != done:
             done, slot, at = frame

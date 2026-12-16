@@ -1,5 +1,6 @@
 """The memory of finished requests."""
 import asyncio
+import sys
 
 import pytest
 
@@ -23,7 +24,7 @@ def test_numbers_are_filled_in_again(memory):
     again = Memory(memory.path)  # from the disk
     assert raws(again.recall("Calculate 12 times 34.")) == ['type "12*34="']
     assert again.recall("calculate 12 plus 34") is None and again.recall("calculate 5 times") is None
-    assert memory.path.stat().st_mode & 0o077 == 0
+    assert sys.platform == "win32" or memory.path.stat().st_mode & 0o077 == 0
 
 
 def test_numbers_that_do_not_fit_stay_exact(memory):

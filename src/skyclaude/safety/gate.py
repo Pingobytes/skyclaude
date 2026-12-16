@@ -23,12 +23,18 @@ from ..commands import Command
 from ..decide import base as q
 from ..decide.base import Answer, Decider
 from ..decide.local import LocalDecider
+from ..desktop import IS_WINDOWS
 from ..linux import IS_LINUX
 from ..types import Frame
 
 DENY_TEXT = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
-    r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
+    r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable|"
+    # Windows
+    r"\b(?:rd|rmdir)\s+/s|\bdel\s+(?:/\w\s+)*/[sq]|\b(?:Remove-Item|ri|rm|del)\b[^|;\n]*-Rec|\bformat(?:\.com)?\s+[a-z]:|\bFormat-Volume|\bdiskpart\b|"
+    r"\bbcdedit\b|\bvssadmin\s+delete|\breg(?:\.exe)?\s+delete|\brunas\b|-Verb\s+RunAs|\bSet-ExecutionPolicy|\bSet-MpPreference|"
+    r"(?:\biwr|\birm|\bcurl|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b.*\b(?:iex|Invoke-Expression)\b|"
+    r"\b(?:iex|Invoke-Expression)\b.*(?:\biwr|\birm|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b|\b(?:powershell|pwsh)\b.*\s-e\w*\s+[A-Za-z0-9+/=]{16})",
     re.I,
 )
 CONFIRM_COMBOS = [
@@ -46,7 +52,7 @@ SAFE_COMBOS = [
     {"cmd", "space"}, {"cmd", "tab"}, {"cmd", "shift", "t"}, {"cmd", "r"}, {"cmd", "["}, {"cmd", "]"},
     {"cmd", "="}, {"cmd", "-"}, {"shift", "tab"}, {"cmd", "shift", "tab"}, {"control", "tab"},
 ]
-if IS_LINUX:  # key names as in act/keys.py: cmd = Meta, option = Alt, forwarddelete = Del
+if IS_LINUX or IS_WINDOWS:  # key names as in act/keys.py: cmd = Meta, option = Alt, forwarddelete = Del
     CONFIRM_COMBOS += [
         {"control", "q"}, {"option", "f4"}, {"shift", "forwarddelete"}, {"control", "option", "forwarddelete"},
         {"control", "shift", "q"}, {"control", "option", "delete"},

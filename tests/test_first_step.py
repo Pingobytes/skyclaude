@@ -8,7 +8,7 @@ import pytest
 
 from skyclaude.guess import Guess, folder
 from skyclaude.learned import Memory
-from skyclaude.linux import settings
+from skyclaude.desktop import settings
 from skyclaude.linux.names import Item, same_name
 from skyclaude.linux.settings import Page
 from skyclaude.sky_live import Words

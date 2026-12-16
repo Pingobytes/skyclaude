@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import struct
+import sys
 from collections import deque
 from pathlib import Path
 
+from ..desktop import IS_WINDOWS
+from ..proc import end
 from .whisper_local import whisper_python
 
 WORKER = Path(__file__).with_name("speech_worker.py")
@@ -75,17 +78,16 @@ class SpeechDetector:
 
     async def _listen_to_speakers(self) -> None:
         """What this computer plays now. Only its loudness is used."""
+        command = [sys.executable, "-I", str(Path(__file__).parents[1] / "windows" / "loopback.py")] if IS_WINDOWS else \
+            ["pw-record", "-P", "{ stream.capture.sink=true }", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"]
         proc = await asyncio.create_subprocess_exec(
-            "pw-record", "-P", "{ stream.capture.sink=true }", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            *command, stdin=asyncio.subprocess.PIPE if IS_WINDOWS else None, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         try:
             while data := await proc.stdout.read(BLOCK):
                 self._played += data
                 del self._played[:-4 * BLOCK]
         finally:
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
+            await end(proc)
 
     async def voiced(self, pcm: bytes) -> bool:
         """One block of 32 ms."""
@@ -107,6 +109,5 @@ class SpeechDetector:
     async def aclose(self) -> None:
         self.watch_speakers(False)
         proc, self._proc = self._proc, None
-        if proc is not None and proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        if proc is not None:
+            await end(proc)

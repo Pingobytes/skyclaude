@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .commands import WINDOW_WORDS, Command, parse_line
 from .decide.local import RISKY
-from .linux.apps import AppIndex, folder, search, website
+from .desktop import apps as _apps
 
 SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*[,;]\s+|(?<=[a-z0-9])\.\s+", re.I)
 POLITE = re.compile(r"^(?:(?:oh|ah|hey|hi|um+|uh+|so|well|and|also|then|alright|all right|please|can you|could you|would you|just|now|okay|ok|i want you to|i need you to|i'd like you to|go ahead and)\b[,\s]*)+|[\s,]*\b(?:please|for me|real quick|quickly|now|again please)\b[.!?]*$|[.!?,\s]+$", re.I)
@@ -59,6 +59,9 @@ FIND = [
 def harmless(labels: list[str]) -> bool:
     """None of these buttons sounds like it sends, buys, deletes or agrees."""
     return not any(WEIGHTY.search(t) or RISKY.search(t) for t in labels)
+
+
+AppIndex, folder, search, website = _apps.AppIndex, _apps.folder, _apps.search, _apps.website
 
 
 @dataclass

@@ -1,5 +1,6 @@
 """SkyClaude without a screen, a model or real input."""
 import asyncio
+import sys
 import time
 from types import SimpleNamespace
 
@@ -122,6 +123,7 @@ def test_stop_ends_an_armed_reflex(tmp_path, index):
     asyncio.run(go())
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the app list of Linux; see test_windows.py")
 def test_open_starts_only_known_apps(tmp_path, index, monkeypatch):
     started = []
     monkeypatch.setattr(sky.apps, "launch", lambda app: started.append(app.name))

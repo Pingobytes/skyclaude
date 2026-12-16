@@ -2,6 +2,7 @@ import asyncio
 
 from PIL import Image
 
+from skyclaude.desktop import IS_WINDOWS
 from skyclaude.linux import IS_LINUX
 from skyclaude.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
 from skyclaude.capture.ring import FrameRing
@@ -49,7 +50,7 @@ def test_confirmation_cannot_be_split_or_padded():
 def test_safe_commands_skip_decider():
     d = FakeDecider()
     gate = SafetyGate(d)
-    for line in ("move 1 1", "scroll 1 1 0 10", "wait 10", "press down", 'say "x"', "press ctrl+l" if IS_LINUX else "press cmd+l"):
+    for line in ("move 1 1", "scroll 1 1 0 10", "wait 10", "press down", 'say "x"', "press ctrl+l" if IS_LINUX or IS_WINDOWS else "press cmd+l"):
         assert run(gate.check(parse_line(line))).action == "allow"
     assert d.calls == []
 

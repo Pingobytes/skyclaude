@@ -22,12 +22,15 @@ print(json.dumps(result), flush=True)
 
 
 def fake_claude(tmp_path, source="none", error=None):
-    p = tmp_path / "claude"
+    p = tmp_path / ("claude.py" if sys.platform == "win32" else "claude")
     p.write_text(FAKE.format(
         python=sys.executable,
         init={"type": "system", "subtype": "init", "apiKeySource": source},
         result={"type": "result", "is_error": bool(error), "result": error or "", "usage": {"output_tokens": 3}}))
     p.chmod(0o755)
+    if sys.platform == "win32":
+        p = tmp_path / "claude.cmd"
+        p.write_text(f'@"{sys.executable}" "%~dp0claude.py"')
     return ClaudeCodeProvider("sonnet", str(p))
 
 

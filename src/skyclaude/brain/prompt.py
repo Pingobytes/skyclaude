@@ -1,6 +1,7 @@
 """Planner prompt and per-turn context."""
 from __future__ import annotations
 
+from ..desktop import IS_WINDOWS
 from ..linux import IS_LINUX
 from ..types import Frame
 
@@ -50,9 +51,12 @@ LINUX_SWAPS = [
      "press down and return.\n",
      "- Prefer an app's keyboard shortcut (ctrl+o, ctrl+s) over its menus.\n"),
 ]
-if IS_LINUX:
+if IS_LINUX or IS_WINDOWS:
     for _mac, _linux in LINUX_SWAPS:
         SYSTEM_PROMPT = SYSTEM_PROMPT.replace(_mac, _linux)
+if IS_WINDOWS:
+    SYSTEM_PROMPT = SYSTEM_PROMPT.replace("a Linux computer (KDE Plasma desktop)", "a Windows computer").replace(
+        "alt+space opens KRunner (type an app name, then press return), ", "")
 
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"

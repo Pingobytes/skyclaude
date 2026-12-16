@@ -69,8 +69,8 @@ class FakeEyes:
 def desk(monkeypatch):
     """(make an executor, list of clicks, the window under the pointer)"""
     clicks, over = [], {"id": "dialog", "pid": 1, "note": False}
-    monkeypatch.setattr("skyclaude.linux.kwin.window_at", lambda x, y: dict(over))
-    monkeypatch.setattr("skyclaude.linux.kwin.pointer", lambda: (7, 8))
+    monkeypatch.setattr("skyclaude.desktop.kwin.window_at", lambda x, y: dict(over))
+    monkeypatch.setattr("skyclaude.desktop.kwin.pointer", lambda: (7, 8))
     backend = SimpleNamespace(click_at=lambda x, y: clicks.append((x, y)), move_to=lambda x, y: clicks.append(("back", x, y)),
                               post=lambda ev: clicks.append(ev))
 

@@ -10,6 +10,7 @@ become `say "..."` lines and are never silently dropped.
 """
 from __future__ import annotations
 
+import sys
 import math
 from typing import Any, AsyncIterator, Mapping, Sequence
 
@@ -253,7 +254,7 @@ def action_to_lines(
                 return [_unsupported_say(action, data, "invalid x/y for type")]
             lines.append(f"click {pt[0]} {pt[1]}")
         if data.get("clear_before_typing"):
-            lines.append("press control+a" if IS_LINUX else "press cmd+a")
+            lines.append("press control+a" if IS_LINUX or sys.platform == "win32" else "press cmd+a")
             lines.append("press delete")
         text = data.get("text")
         if isinstance(text, str) and text:

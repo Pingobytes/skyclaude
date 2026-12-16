@@ -1,4 +1,4 @@
-"""SkyClaude: a live session on KDE Linux with Claude through your own plan.
+"""SkyClaude: a live session on KDE Linux or Windows with Claude through your own plan.
 
 Built on SkyClaude. Not made by OpenAI or Anthropic. Four things make it fast:
 
@@ -41,7 +41,7 @@ from .clock import SessionClock
 from .commands import Command
 from .config import load_config
 from .instant import Instant, InstantLane
-from .linux import apps, kwin, settings
+from .desktop import IS_WINDOWS, SETTINGS_APP, apps, input_backend, kwin, parent_of, part, settings
 from .linux.video import Chase
 from .providers.base import Message
 from .safety import KillSwitch, SafetyGate
@@ -49,13 +49,14 @@ from .safety.gate import Verdict
 from .tasks import TaskStore
 from .telemetry import Telemetry
 
+ARRIVAL_S = 6.0  # how long typed text waits for the window of a program that starts
 CHAIN_STEP_S = 4.0  # how long one button of a chain may take to appear
 SKY_PROMPT = """
 You work in SkyClaude, with live video of the screen. Extra commands, faster than the ones above:
 tap "Next"                          (this computer finds the button, link, tab or menu item with exactly this text and clicks its center)
 tap "Next" "Details" "Later"        (a chain, up to 20: it clicks the first, waits until the next one is there, clicks it, and so on, 0.1 s each)
-open "App"                          (start an installed app or open "example.com"; never use KRunner or menus for this)
-open "settings:Night Light"         (go straight to a page of KDE System Settings by its name or search word; never search for it by hand)
+open "App"                          (start an installed app or open "example.com"; never use a launcher or menus for this)
+open "settings:Night Light"         (go straight to a page of SETTINGS_APP by its name or search word; never search for it by hand)
 settle                              (go on as soon as the screen has reacted and is still; use it instead of wait)
 when X Y W H change click X2 Y2     (a local loop watches region X Y W H, at the speed of the video, and clicks X2 Y2 the moment it changes)
 when X Y W H #rrggbb click X2 Y2    (the same, the moment the region has that color)
@@ -76,7 +77,7 @@ window ACTION "App"                 (focus, minimize, maximize, restore, fullscr
   done "7 times 8 is 56"
 - Keyboard input goes to the active window. Do not click first in a window that just opened.
 - "Already done" lists steps that ran before you were asked. Do not repeat them.
-"""
+""".replace("SETTINGS_APP", SETTINGS_APP)
 SHOW_PROMPT = """show X Y W H "Click here to ..."     (a big arrow points at that region for the user; when the user asks how or where, show the next step and do not click it yourself)
 """
 RULES = Path("~/.config/skyclaude/skyclaude.md")  # the user's own standing rules
@@ -133,11 +134,8 @@ def ancestors() -> set[int]:
     while pid > 1 and len(out) < 20:
         out.add(pid)
         if pid == window:
-            break  # what started the window can be the KDE desktop itself
-        try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            break
+            break  # what started the window can be the desktop itself
+        pid = parent_of(pid)
     return out
 
 
@@ -258,6 +256,8 @@ class SkyExecutor(Executor):
 
     async def _execute(self, cmd: Command, frame) -> ExecResult:
         await self._make_room(cmd, frame)
+        if cmd.verb in {"type", "press"}:
+            await self._arrival()
         if cmd.verb not in commands.SKY_VERBS:
             return await super().execute(cmd, frame)
         res = ExecResult(cmd)
@@ -268,6 +268,23 @@ class SkyExecutor(Executor):
             res.error = str(exc) or type(exc).__name__
         res.posted_t = self.clock.now()
         return res
+
+    async def _arrival(self) -> None:
+        """Keys after `open` belong in the new window. A slow program shows a splash or nothing at first."""
+        (app, text), start, self.starting = self.opening or (None, ""), self.starting, None
+        if start is None or not self.live or time.monotonic() - start[0] > ARRIVAL_S:
+            return
+        waited = False
+        while time.monotonic() - start[0] < ARRIVAL_S and not self.should_stop():
+            front = next((w for w in await asyncio.to_thread(kwin.windows) if w["active"]), None)
+            if front is not None and (front["id"] != start[1] if app is None else apps.window_of(app, text, [front])):
+                if waited:
+                    await settle(self.video, 2.0, self.should_stop, (start[0], time.monotonic()))
+                return
+            waited = True
+            await asyncio.sleep(0.03)
+
+    starting: tuple[float, str] | None = None  # when a program was started, and the active window before it
 
     async def _open(self, cmd: Command, frame) -> None:
         app, target, text = cmd.args.get("app"), cmd.args.get("target"), cmd.args["text"]
@@ -291,11 +308,12 @@ class SkyExecutor(Executor):
             return
         if self.should_stop():
             raise RuntimeError("stopped")
-        self.opening = (app, text) if target is None else None
+        self.opening, self.starting = (app, text) if target is None else None, None
         if window is not None:  # never a second copy of an app that is open
             await asyncio.to_thread(kwin.window_action, window["id"], "focus")
             return
         self.opened = (time.monotonic(), cmd.raw)
+        self.starting = (time.monotonic(), await asyncio.to_thread(kwin.active_id))
         if app is not None:
             old = {w["id"] for w in await asyncio.to_thread(kwin.windows)} if self.index.is_browser(app) else None
             self._before = old and (time.monotonic(), old)
@@ -677,11 +695,10 @@ class Session:
     async def start(self) -> None:
         from .act.interrupt import UserInputMonitor
         from .decide import get_decider
-        from .linux.confirm import make_confirm
-        from .linux.video import LiveVideo, screen_locked
         from .providers import get_provider
 
         enable_commands()
+        make_confirm, LiveVideo, screen_locked = part("confirm").make_confirm, part("video").LiveVideo, kwin.screen_locked
         cfg, t0 = self.cfg, time.monotonic()
         if screen_locked():
             raise RuntimeError("the screen is locked; unlock it and try again")
@@ -692,7 +709,9 @@ class Session:
         self.provider, self.decider = get_provider(cfg.provider, cfg), get_decider(cfg.decider, cfg)
         self.video = LiveVideo(self.clock, self.ring, max_edge=cfg.max_edge, quality=cfg.jpeg_quality, data_dir=cfg.data_dir)
         self.video.eyes = getattr(self, "eyes", None)
-        if not self.video.token.exists():
+        if cfg.display:
+            self.video.monitor = cfg.display
+        if self.video.asks and not self.video.token.exists():
             self.out("KDE will ask which screen to share. Pick one screen. Tick 'Allow restoring' to be asked only once.")
         await asyncio.to_thread(self.video.start)
         self.backend = await asyncio.to_thread(self._input) if self.live else DryRunBackend()
@@ -722,9 +741,7 @@ class Session:
 
     @staticmethod
     def _input():
-        from .linux.uinput import UInputBackend
-
-        return UInputBackend()
+        return input_backend()
 
     async def _warm(self) -> None:
         jobs = [self._warm_judge()]
@@ -1088,14 +1105,34 @@ class Window:
                 await self.do("show")
 
 
+async def stdin_lines(loop) -> asyncio.StreamReader:
+    reader = asyncio.StreamReader()
+    if not IS_WINDOWS:
+        await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+        return reader
+
+    source = getattr(sys.stdin, "buffer", sys.stdin)
+    source = getattr(source, "raw", source)  # a thread that waits in the buffer holds its lock, and Python cannot end
+
+    def read() -> None:  # Windows cannot wait for a console or a plain pipe in the event loop
+        try:
+            while data := source.read(4096):
+                loop.call_soon_threadsafe(reader.feed_data, data)
+            loop.call_soon_threadsafe(reader.feed_eof)
+        except RuntimeError:
+            pass  # the loop is closed
+
+    threading.Thread(target=read, name="skyclaude-stdin", daemon=True).start()
+    return reader
+
+
 async def typed(session: Session, loop, voice: Callable | None = None) -> None:
     """Requests typed in the terminal. A new one replaces the running one."""
     window = Window(session)
     running: asyncio.Task | None = None
     follow = asyncio.create_task(window.follow(lambda: running is not None and not running.done())) if window.pid else None
     await window.do("secret")
-    reader = asyncio.StreamReader()
-    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    reader = await stdin_lines(loop)
     while line := await reader.readline():
         text = line.decode(errors="replace").strip()
         if text.lower() in {"quit", "exit"}:
@@ -1241,10 +1278,13 @@ async def run(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["bench"]:
+        if IS_WINDOWS:
+            print("skyclaude bench runs on Linux only")
+            return 2
         from .sky_bench import main as bench
 
         return bench(argv[1:])
-    p = argparse.ArgumentParser(prog="skyclaude", description="Live voice and screen agent for KDE Linux, with your Claude plan")
+    p = argparse.ArgumentParser(prog="skyclaude", description="Live voice and screen agent for KDE Linux and Windows, with your Claude plan")
     p.add_argument("--voice", action="store_true", help="listen on the microphone")
     p.add_argument("--listen", action="store_true", help="typed requests and the microphone")
     p.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
@@ -1261,9 +1301,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return engine(argv)
     if argv[:1] == ["app"]:
-        from .linux import launcher
-
-        return launcher.main(argv[1:])
+        return part("launcher").main(argv[1:])
     try:
         args = p.parse_args(argv)
         if args.forget:

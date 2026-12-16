@@ -15,6 +15,7 @@ import pytest
 from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
+from skyclaude.desktop import IS_WINDOWS
 from skyclaude.linux import IS_LINUX
 from skyclaude.commands import Command, parse_line
 from skyclaude.config import Config
@@ -204,7 +205,7 @@ def test_grid_denormalize_points_and_bounds():
         (
             "type",
             {"x": 500, "y": 100, "text": "SkyClaude", "clear_before_typing": True},
-            ["click 640 80", "press control+a" if IS_LINUX else "press cmd+a", "press delete", 'type "SkyClaude"'],
+            ["click 640 80", "press control+a" if IS_LINUX or IS_WINDOWS else "press cmd+a", "press delete", 'type "SkyClaude"'],
         ),
         ("press_key", {"key": "Enter"}, ["press return"]),
         ("press_key", {"key": "BackSpace"}, ["press delete"]),

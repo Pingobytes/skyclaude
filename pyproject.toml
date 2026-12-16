@@ -5,13 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "skyclaude"
 version = "0.1.0"
-description = "Talk to your KDE Linux desktop and Claude does it, with your own Claude plan"
+description = "Talk to your KDE Linux or Windows desktop and Claude does it, with your own Claude plan"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "SkyClaude contributors" }]
 classifiers = [
   "Operating System :: POSIX :: Linux",
+  "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: MIT License",
 ]
@@ -57,6 +58,20 @@ dependencies = [
   # KDE Plasma on Linux: D-Bus to KWin, /dev/uinput and /dev/input.
   "jeepney==0.9.0; sys_platform == 'linux'",
   "evdev==2.0.0; sys_platform == 'linux'",
+  # Windows: UI Automation and the Start menu, the window, text recognition, sound.
+  "comtypes==1.5.0; sys_platform == 'win32'",
+  "pyside6-essentials==6.12.1; sys_platform == 'win32'",
+  "shiboken6==6.12.1; sys_platform == 'win32'",
+  "winrt-runtime==4.2.1; sys_platform == 'win32'",
+  "winrt-Windows.Foundation==4!10.0.28000.3231; sys_platform == 'win32'",
+  "winrt-Windows.Foundation.Collections==4!10.0.28000.3231; sys_platform == 'win32'",
+  "winrt-Windows.Globalization==4!10.0.28000.3231; sys_platform == 'win32'",
+  "winrt-Windows.Graphics.Imaging==4!10.0.28000.3231; sys_platform == 'win32'",
+  "winrt-Windows.Media.Ocr==4!10.0.28000.3231; sys_platform == 'win32'",
+  "winrt-Windows.Security.Cryptography==4!10.0.28000.3231; sys_platform == 'win32'",
+  "winrt-Windows.Storage.Streams==4!10.0.28000.3231; sys_platform == 'win32'",
+  "sounddevice==0.5.6; sys_platform == 'win32'",
+  "soundcard==0.4.6; sys_platform == 'win32'",
   "pyobjc-core==13.1; sys_platform == 'darwin'",
   "pyobjc-framework-Cocoa==13.1; sys_platform == 'darwin'",
   "pyobjc-framework-Quartz==13.1; sys_platform == 'darwin'",
@@ -71,7 +86,7 @@ dependencies = [
 [project.optional-dependencies]
 # Live microphone input. Not needed for --voice-file.
 voice = ["sounddevice==0.5.6"]
-# Local text reader and quick first step of SkyClaude (Linux). Also needs the package tesseract-ocr.
+# Local text reader and quick first step of SkyClaude . On Linux it also needs the package tesseract-ocr.
 eyes = ["numpy==2.5.5", "opencv-python-headless==5.1.0.95", "model2vec==0.13.0", "huggingface-hub==2.7.0"]
 dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", "pygments==2.21.0"]
 
@@ -80,6 +95,9 @@ skyclaude = "skyclaude.sky:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+skyclaude = ["linux/*.svg", "windows/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,11 +5,11 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from io import BytesIO
-from tempfile import TemporaryDirectory
 
 import msgpack
 import pytest
 from PIL import Image
+from conftest import socket_dir
 from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import unix_serve
 
@@ -109,7 +109,7 @@ class FakeDexter:
 @asynccontextmanager
 async def dexter(steps, **kw):
     fake = FakeDexter(steps, **kw)
-    with TemporaryDirectory(dir="/tmp") as tmp:
+    with socket_dir() as tmp:
         path = tmp + "/dx"
         async with unix_serve(fake.handler, path):
             yield fake, (lambda url: unix_connect(path, uri=url))
@@ -365,7 +365,7 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
 
     async def run():
         hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
-        with TemporaryDirectory(dir="/tmp") as tmp:
+        with socket_dir() as tmp:
             path = tmp + "/ws"
             async with (
                 unix_serve(hub.websocket, path),

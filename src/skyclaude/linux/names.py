@@ -30,6 +30,10 @@ class Item:
 
 
 class Names:
+    command = [PYTHON, "-I", str(WORKER)]
+    missing = "button names are not available (needs python3-gi and gir1.2-atspi-2.0)"
+    desk = kwin
+
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
@@ -40,10 +44,10 @@ class Names:
         self.ms = 0
 
     def start(self, timeout: float = 3.0) -> "Names":
-        self.proc = subprocess.Popen([PYTHON, "-I", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if not self._line(timeout):
             self.stop()
-            raise RuntimeError("button names are not available (needs python3-gi and gir1.2-atspi-2.0)")
+            raise RuntimeError(self.missing)
         return self
 
     def _line(self, timeout: float) -> dict | None:
@@ -62,18 +66,18 @@ class Names:
         with self._lock:
             if self.proc is None or self.proc.poll() is not None:
                 return []
-            win = kwin.active_place()
+            win = self.desk.active_place()
             if win is None:
                 self.items, self.window = [], ""
                 return []
             self._n += 1
             try:
-                self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("pid", "title", "client", "buffer")}}).encode() + b"\n")
+                self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}}).encode() + b"\n")
                 self.proc.stdin.flush()
                 msg = self._line(3.0)
             except OSError:
                 msg = None
-            after = kwin.active_place()
+            after = self.desk.active_place()
             if msg is None or after is None or any(after[k] != win[k] for k in ("id", "client")):
                 return []  # the window moved or changed while we read it
             self.items = [Item(*i, window=win["id"]) for i in msg["items"]]

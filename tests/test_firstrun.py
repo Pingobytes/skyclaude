@@ -4,9 +4,9 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from io import BytesIO
-from tempfile import TemporaryDirectory
 
 from PIL import Image
+from conftest import socket_dir
 from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import unix_serve
 
@@ -35,7 +35,7 @@ def test_doctor_all_good(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("OPENAI_API_KEY", "x")
-    assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config()) == []
+    assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config(provider="openai:gpt-6-luna")) == []
     assert doctor_notes(Config(decider="openai:gpt-6-luna")) == []
 
 
@@ -102,7 +102,7 @@ def test_demo_runs_end_to_end_in_dry_run():
 
     async def run():
         hub = Hub(Config(provider="fake:demo", decider="local"))
-        with TemporaryDirectory(dir="/tmp") as tmp:
+        with socket_dir() as tmp:
             async with (
                 unix_serve(hub.websocket, tmp + "/ws"),
                 unix_connect(tmp + "/ws", uri="ws://localhost/v1/session") as ws,
@@ -137,7 +137,7 @@ def test_demo_runs_end_to_end_in_dry_run():
 @asynccontextmanager
 async def _session(cfg, mode):
     hub = Hub(cfg)
-    with TemporaryDirectory(dir="/tmp") as tmp:
+    with socket_dir() as tmp:
         async with (
             unix_serve(hub.websocket, tmp + "/ws"),
             unix_connect(tmp + "/ws", uri="ws://localhost/v1/session") as ws,

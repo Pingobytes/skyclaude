@@ -28,8 +28,7 @@ from .brain import BrainConfig
 from .clock import ActionTiming
 from .commands import MUTATING, LineParser, Rejected
 from .guess import SETTINGS
-from .linux import kwin, settings
-from .linux.apps import window_of
+from .desktop import IS_WINDOWS, apps, kwin, part, settings
 from .providers.base import Message, ProviderError
 from .instant import harmless
 from .learned import IGNORE, Memory, shape
@@ -269,7 +268,7 @@ class LiveBrain(SkyBrain):
     def _items_of(self, opening) -> list:
         if opening is not None:  # only the window of the app that was just opened
             active = next((x for x in kwin.windows() if x["active"]), None)
-            if active is None or window_of(opening[0], opening[1], [active]) is None:
+            if active is None or apps.window_of(opening[0], opening[1], [active]) is None:
                 return []
         return self.names.read()
 
@@ -785,7 +784,7 @@ class LiveSession(Session):
         try:
             from .linux.eyes import Eyes
 
-            self.eyes = await asyncio.to_thread(Eyes().start)
+            self.eyes = await asyncio.to_thread(Eyes().start, 25.0 if IS_WINDOWS else 10.0)
         except (RuntimeError, OSError) as exc:
             self.eyes = None
             self.out(str(exc))
@@ -823,10 +822,8 @@ class LiveSession(Session):
     names = None
 
     def _start_names(self):
-        from .linux.names import Names
-
         try:
-            names = Names().start()
+            names = part("names").Names().start(20.0 if IS_WINDOWS else 3.0)
             names.read()
             return names
         except (RuntimeError, OSError) as exc:

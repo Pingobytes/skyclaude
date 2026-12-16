@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Callable
 
+from ..desktop import IS_WINDOWS
 from ..linux import IS_LINUX
 from ..safety.killswitch import KillSwitch
 from .quartz import OUR_TAG
@@ -68,10 +69,14 @@ class UserInputMonitor:
         return float("inf") if self.last_press is None else time.monotonic() - self.last_press
 
     def _run(self) -> None:
-        if IS_LINUX:
-            from ..linux.monitor import run
+        if IS_LINUX or IS_WINDOWS:
+            from ..desktop import part
 
-            run(self, ESC_KEYCODE)
+            try:
+                part("monitor").run(self, ESC_KEYCODE)
+            except Exception as exc:
+                self.error = f"cannot listen to the keyboard: {exc}"
+                self._ready.set()
             return
         try:
             import Quartz as Q

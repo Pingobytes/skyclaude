@@ -60,6 +60,8 @@ class Bridge:
     async def call(self, op, **args):
         path = socket_path(int(os.getenv("SKYCLAUDE_PORT", "8765")))
         try:
+            if not hasattr(asyncio, "open_unix_connection"):  # Windows: there is no app to connect to
+                raise FileNotFoundError
             reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
         except (FileNotFoundError, ConnectionRefusedError):
             pass
