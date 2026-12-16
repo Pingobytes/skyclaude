@@ -54,6 +54,19 @@ def lines(text):
     ("how do you spell necessary", 'say "necessary: N E C E S S A R Y"'),
     ("what does ubiquitous mean", 'open "https://www.google.com/search?q=define+ubiquitous"'),
     ("Type thank you for your patience, I'll get back to you", 'type "thank you for your patience, I\'ll get back to you"'),
+    ("set a timer for five minutes, I need to study", 'system remind 300 "The time is up."'),
+    ("mute the microphone for a second, sorry, there's a dog barking", "system microphone off"),
+    ("switch the desktop to dark mode", "system theme dark"),
+    ("what song is this", "system playing now"),
+    ("can you tell me what's playing in the music app", "system playing now"),
+    ("create a new folder on the desktop called Taxes 2026", 'system newfolder desktop "Taxes 2026"'),
+    ("make a text file called notes in my documents", 'system newfile documents "notes"'),
+    ("what is a fifteen percent tip on forty two dollars", 'say "6.3"'),
+    ("find out how many calories are in a banana", 'open "https://www.google.com/search?q=how+many+calories+are+in+a+banana"'),
+    ("show me the price of bitcoin right now", 'open "https://www.google.com/search?q=the+price+of+bitcoin"'),
+    ("search for the best Italian restaurants", 'open "https://www.google.com/search?q=the+best+Italian+restaurants"'),
+    ("convert fifty euros to dollars", 'open "https://www.google.com/search?q=convert+fifty+euros+to+dollars"'),
+    ("what time does the bank close", 'open "https://www.google.com/search?q=what+time+does+the+bank+close"'),
     ("what is 5 and 3 plus 2", None),
     ("what's 77 times 29", 'say "2,233"'),
     ("what is 15 percent of 80", 'say "12"'),
@@ -68,7 +81,15 @@ def test_time_in_a_city():
         assert len(steps) == 1 and "in Tokyo" in steps[0] and not rest
 
 
-NOT_LOCAL = """type my address
+NOT_LOCAL = """search for the best photo in this folder
+find out what is in this file
+find out why my computer is slow
+show me the price of this
+what is the cost of the laptop on the left
+what time does my meeting close
+create a folder called ../../etc
+make a file with the names from this page
+type my address
 type hello and press enter
 type "be right back" in the Discord chat
 type the number from the email
@@ -78,7 +99,6 @@ set the volume to two hundred
 what does this mean
 what does that word mean
 define this
-convert fifty euros to dollars
 convert this pdf to word
 convert the file to mp3
 go ahead
@@ -115,11 +135,9 @@ open the last document
 open the last email
 go back to work
 go back to the first song in the list
-what time does the bank close
 what time is it in my hotel
 what is the time difference to Tokyo
 what day is Christmas
-what is today's news
 what is 2 factor authentication
 what is 5g
 what's 9-11
@@ -195,3 +213,26 @@ def test_dictation_needs_a_text_field():
         assert asyncio.run(s.in_text_field()) is want
     s.brain = SimpleNamespace(names=SimpleNamespace(read=lambda: [], focus=""))
     assert asyncio.run(s.instant(step, 0.0)) is None  # Claude does it
+
+
+def test_a_reason_is_not_a_request():
+    assert lines("pause the video, I need to grab a snack") == (["system media pause"], "")
+    assert lines("pause the video, I need you to call Anna")[1]
+    assert lines("pause the video, I want to see the other tab")[1]
+
+
+def test_new_files_stay_in_their_folder(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from skyclaude import sky
+
+    monkeypatch.setattr(sky.apps, "folder", lambda _name: str(tmp_path))
+    ex = SimpleNamespace(live=True, should_stop=lambda: False, answer="")
+    for line in ('system newfolder desktop "Taxes"', 'system newfile desktop "notes"'):
+        asyncio.run(sky.SkyExecutor._system(ex, parse_line(line), None))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Taxes", "notes.txt"]
+    with pytest.raises(FileExistsError):
+        asyncio.run(sky.SkyExecutor._system(ex, parse_line('system newfile desktop "notes"'), None))
+    for bad in ("../x", "a/b", ".bashrc"):
+        assert not hasattr(parse_line(f'system newfile desktop "{bad}"'), "verb")

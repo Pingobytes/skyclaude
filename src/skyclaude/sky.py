@@ -64,7 +64,7 @@ settle                              (go on as soon as the screen has reacted and
 when X Y W H change click X2 Y2     (a local loop watches region X Y W H, at the speed of the video, and clicks X2 Y2 the moment it changes)
 when X Y W H #rrggbb click X2 Y2    (the same, the moment the region has that color)
 chase X Y W H #rrggbb [MS]          (a local loop keeps clicking the moving thing of that color in region X Y W H)
-system WHAT VALUE                   (at once, without a click: volume up|down|0-100, sound on|off, microphone on|off, brightness up|down|1-100, media play|pause|next|previous|forward SECONDS|back SECONDS, theme dark|light, nightlight on|off, screenshot screen|window, desktop, lock, remind SECONDS "text")
+system WHAT VALUE                   (at once, without a click: volume up|down|0-100, sound on|off, microphone on|off, brightness up|down|1-100, media play|pause|next|previous|forward SECONDS|back SECONDS, theme dark|light, nightlight on|off, screenshot screen|window, desktop, lock, playing, newfolder|newfile desktop|documents|downloads "name", remind SECONDS "text")
 window ACTION "App"                 (focus, close, minimize, maximize, restore, fullscreen, left, right, top-left, top-right, bottom-left, bottom-right, other-screen; without "App": the active window)
 - open "App" goes to its open window if there is one. The context lists the open windows; use the right one and do not start a second copy.
 - Take the short way: open "https://site/path?query" goes straight to a page or a search result. Use an app's own export, sort, find or shortcut before many single clicks.
@@ -528,6 +528,13 @@ class SkyExecutor(Executor):
                 loop.call_later(seconds, lambda: asyncio.ensure_future(notify(a["text"])))
             at = time.strftime("%H:%M", time.localtime(time.time() + seconds))
             self.answer = f"Reminder at {at}: {a['text']}"
+        elif a["what"] in {"newfolder", "newfile"}:
+            where = Path(await asyncio.to_thread(apps.folder, a["value"]) or "")
+            path = where / (a["text"] if a["what"] == "newfolder" or Path(a["text"]).suffix else a["text"] + ".txt")
+            if not where.is_absolute() or path.parent != where:
+                raise RuntimeError("no such place")
+            path.mkdir() if a["what"] == "newfolder" else path.touch(exist_ok=False)  # an existing one is an error, then Claude looks
+            self.answer = f"{path.name} is in {where}."
         elif a["what"] == "media":
             await asyncio.to_thread(system.media, a["value"], int(a["text"] or 0))
         else:

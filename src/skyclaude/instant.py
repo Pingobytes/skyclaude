@@ -201,7 +201,7 @@ class InstantLane:
             if not clean(clause):
                 rest = tail
                 continue
-            if steps and everyday.is_remark(rest):
+            if steps and everyday.is_remark(rest, steps[-1].command.verb):
                 return ([], text) if partial else (steps, "")  # "mute it, the neighbors will hear"
             hit = self.there(clause, steps) or self.match(clause, size)
             if hit is not None and steps and hit.command.raw == steps[-1].command.raw:

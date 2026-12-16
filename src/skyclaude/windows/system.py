@@ -47,4 +47,4 @@ def _no(*_a) -> None:
     raise RuntimeError("not possible without a click on Windows")
 
 
-sound = microphone = brightness = theme = nightlight = screenshot = private_window = _no
+playing = sound = microphone = brightness = theme = nightlight = screenshot = private_window = _no

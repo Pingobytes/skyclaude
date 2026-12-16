@@ -19,7 +19,7 @@ ONES = {w: n for n, w in enumerate("zero one two three four five six seven eight
                                    "seventeen eighteen nineteen".split())}
 TENS = {w: n * 10 for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 NUMBER_WORD = "|".join([*ONES, *TENS, "hundred", "thousand", "half"])
-LITTLE = r"(?:\s+(?:a (?:little |tiny )?(?:bit|little|touch|notch)|a little bit more|a lot|some|slightly|more|a bit more|please|right now|now|again))*"
+LITTLE = r"(?:\s+(?:for (?:a|one) (?:second|sec|moment|minute)|a (?:little |tiny )?(?:bit|little|touch|notch)|a little bit more|a lot|some|slightly|more|a bit more|please|right now|now|again))*"
 THE = r"(?:(?:the|my|this|that|your|all|all the|all my)\s+)?"
 SOUND = r"(?:volume|sound|audio|music|speakers?)"
 SCREEN = r"(?:(?:screen|display|monitor)(?:'s)? )?brightness|(?:screen|display|monitor)"
@@ -54,13 +54,14 @@ RULES: list[tuple[str, str]] = [
     (rf"(?:turn up|increase|raise) {THE}(?:{SCREEN})|turn {THE}(?:{SCREEN}) up|brighter|make {THE}(?:screen|display|monitor|it) (?:a (?:little |bit |little bit )?)?brighter|(?:it'?s |the screen is |the screen'?s )?too dark(?: in here)?", "system brightness up"),
     (rf"(?:turn down|decrease|lower|reduce|dim) {THE}(?:{SCREEN})|turn {THE}(?:{SCREEN}) down|dimmer|make {THE}(?:screen|display|monitor|it) (?:a (?:little |bit |little bit )?)?(?:dimmer|darker|less bright)|(?:it'?s |the screen is |the screen'?s )?too bright", "system brightness down"),
     (rf"(?:(?:set|turn|put|change|increase|raise|lower|reduce|decrease|dim) )?{THE}(?:{SCREEN})(?:(?: up| down)? (?:to|at))? {N}", "system brightness {n}"),
-    (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate |make (?:it|everything) )?(?:the )?dark(?: (?:mode|theme))(?: on)?|turn (?:the )?dark mode on", "system theme dark"),
-    (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate )?(?:the )?light (?:mode|theme)(?: on)?|(?:turn|switch) (?:off (?:the )?dark (?:mode|theme)|(?:the )?dark (?:mode|theme) off)|disable dark mode", "system theme light"),
+    (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate |make (?:it|everything) |(?:switch|change|set|put|turn) (?:the |my )?(?:desktop|computer|pc|system|screen|everything|windows) (?:to|in|into) )?(?:the )?dark(?: (?:mode|theme))(?: on)?|turn (?:the )?dark mode on", "system theme dark"),
+    (r"(?:(?:turn|switch) on |enable |use |go to |switch to |change to |put on |activate |(?:switch|change|set|put|turn) (?:the |my )?(?:desktop|computer|pc|system|screen|everything|windows) (?:to|in|into) )?(?:the )?light (?:mode|theme)(?: on)?|(?:turn|switch) (?:off (?:the )?dark (?:mode|theme)|(?:the )?dark (?:mode|theme) off)|disable dark mode", "system theme light"),
     (r"(?:(?:turn|switch) on |enable |activate )(?:the )?(?:night (?:light|mode|color)|blue light filter)|turn (?:the )?night (?:light|mode|color) on", "system nightlight on"),
     (r"(?:(?:turn|switch) off |disable |stop )(?:the )?(?:night (?:light|mode|color)|blue light filter)|turn (?:the )?night (?:light|mode|color) off", "system nightlight off"),
     (r"(?:(?:take|make|grab|capture|get|do)(?: me)? )?(?:a |another )?(?:full )?(?:screen ?shot|screen capture|screen ?grab)(?: of (?:(?:my|the|this) )?(?:whole |entire |full )?(?:screen|desktop|display|everything|this))?|screenshot (?:this|the screen)|capture (?:the|my) screen", "system screenshot screen"),
     (r"(?:(?:take|make|grab|capture|get)(?: me)? )?(?:a )?(?:screen ?shot|screen capture) of (?:this|the|the current|the active|my) window", "system screenshot window"),
     (rf"(?:minimi[sz]e|hide) (?:everything|all|all of it|{THE}(?:open )?windows|all of my windows|all the open windows|every window)|(?:show|go to|take me to|get me to|clear)(?: me)? {THE}desktop", "system desktop now"),
+    (r"what(?:'s| is)(?: currently)? playing(?: (?:in|on) .+)?|what (?:song|music|track) is (?:this|that|it|playing|on)|(?:what(?:'s| is) )?(?:the name of )?this song|who (?:sings|is singing) this(?: song)?", "system playing now"),
     (r"lock (?:(?:the|my|this) )?(?:screen|computer|pc|machine|laptop|desktop)|lock (?:it|this|everything)(?: up)?", "system lock now"),
     # keys of the active window
     (r"(?:close|get rid of) (?:this|that|the|the current|current) tab", "press ctrl+w"),
@@ -68,8 +69,8 @@ RULES: list[tuple[str, str]] = [
     (r"(?:go to |switch to |show )?(?:the )?next tab|(?:change|switch) tabs?", "press ctrl+tab"),
     (r"(?:go (?:back )?to |switch (?:back )?to |show )?(?:the )?(?:previous|last) tab|go back a tab", "press ctrl+shift+tab"),
     (rf"(?:refresh|reload)(?: {THE}(?:page|tab|site|website|browser|it))?", "press f5"),
-    (rf"zoom in(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|writing|words) (?:on (?:this|the) page )?(?:bigger|larger)", "press ctrl+="),
-    (rf"zoom out(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|writing|words) (?:on (?:this|the) page )?smaller", "press ctrl+-"),
+    (rf"zoom in(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|font size|text size|writing|words) (?:(?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser) )?(?:bigger|larger)(?: (?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser))?", "press ctrl+="),
+    (rf"zoom out(?: on (?:this page|the page|this|it|that))?|make {THE}(?:text|page|letters|font|font size|text size|writing|words) (?:(?:on|in) (?:this|the) (?:page|screen|app|window|text editor|editor|document|browser) )?smaller", "press ctrl+-"),
     (r"(?:reset|normal) zoom|zoom (?:back )?to (?:normal|100(?: percent|%)?)", "press ctrl+0"),
     (rf"go (?:back )?to {THE}(?:(?:previous|last) page|page (?:i was (?:just )?on|before))|(?:go )?back (?:a|one) page|previous page", "press alt+left"),
     (r"(?:go |scroll )?(?:all the way )?(?:back )?(?:up )?to the top(?: of (?:the|this) page)?", "press ctrl+home"),
@@ -94,8 +95,8 @@ PRIVATE = re.compile(r"(?:open|start|launch)(?: up)?(?: me)? (?:(?:a|an|the) )?(
 WEATHER = re.compile(r"(?:what(?:'s| is| will) (?:the )?weather|how(?:'s| is) the weather|(?:show|tell|check)(?: me)? the weather|(?:is it|will it) (?:going to |gonna )?(?:rain|snow|be sunny)|weather)(?: (?:like|going to be(?: like)?|be(?: like)?|forecast|outside|today|tomorrow|tonight|right now|now|this \w+|next week|on \w+day|for (?:today|tomorrow|tonight|this \w+)|in [a-z .'-]{2,40}))*", re.I)
 TIME = re.compile(r"what(?:'s| is)? (?:the )?(?:(?:current )?time(?: is it)?|time it is)(?: (?:right )?now)?(?: in (?P<city>[a-z .'-]+?))?(?: right(?: now)?| now)?", re.I)
 DATE = re.compile(r"what(?:'s| is)? (?:(?:the|today'?s) date(?: today)?|day is (?:it|today)(?: today)?|today|the day today)|what date is (?:it|today)(?: today)?", re.I)
-SPACE = re.compile(r"how much (?:free |disk |storage |free disk |hard drive )?space (?:do i have|is|have i got|is there)(?: (?:left|free|still free))?(?: (?:on|in) (?:(?:my|the|this) )?(?:computer|pc|disk|drive|hard drive|laptop|machine|main drive))?(?: left)?", re.I)
-BATTERY = re.compile(r"(?:how much battery (?:do i have|is)(?: left)?|what(?:'s| is) (?:my|the) battery(?: level| percentage)?|battery(?: level)?)", re.I)
+SPACE = re.compile(r"(?:how much (?:free |disk |storage |free disk |hard drive )?space (?:do i have|is|have i got|is there|i have)(?: (?:left|free|still free))?(?: (?:on|in) (?:(?:my|the|this) )?(?:computer|pc|disk|drive|hard drive|laptop|machine|main drive))?(?: left)?|(?:is|check if|see if) my (?:disk|drive|hard drive) (?:is )?(?:almost |nearly )?full)", re.I)
+BATTERY = re.compile(r"(?:how much battery (?:do i have|is|i have)(?: left)?(?: on (?:the|my|this) (?:laptop|computer))?|what(?:'s| is) (?:my|the) battery(?: level| percentage)?|battery(?: level)?)", re.I)
 TIMER = re.compile(r"(?:(?:set|start|make|create|give me)(?: me)? )?(?:a |an )?(?:timer|alarm|countdown)? ?(?:for |of )?(?P<d>.+?)(?: timer)?(?: (?:so|because|to)\b.*)?", re.I)
 REMIND = [
     re.compile(r"(?:remind me|give me a reminder|set a reminder)(?: to| about| that)? (?P<what>.+?) (?P<when>in .+|at .+)", re.I),
@@ -106,6 +107,19 @@ SUM = re.compile(r"(?:what(?:'s| is| are)|how much is|calculate|compute|work out
 MEANING = re.compile(r"(?:what does (?:the word )?(?P<a>[a-z'-]+) mean|(?:define|what(?:'s| is) the meaning of|what is the definition of)(?: the word)? (?P<b>[a-z'-]+))", re.I)
 SPELL = re.compile(r"(?:how (?:do (?:you|i)|is|to) )?(?:spell|spelled)(?: the word)? (?P<w>[a-z]{3,})|how is (?P<x>[a-z]{3,}) spelled", re.I)
 THINGS = re.compile(r"(?:this|that|it|these|those|the|my|your|something|everything|word|life|love|he|she|they)", re.I)
+# "Tell me how much space is left" is the question itself.
+ASK = re.compile(r"^(?:tell|show) me\s+|^(?:check|find out|see)\s+(?=(?:how|what|when)\b)", re.I)
+# Facts that a search page shows at once.
+FACTS = [
+    re.compile(r"(?:(?:show|tell|get) me |check |what(?:'s| is) |look up )?(?P<q>the (?:(?:current|latest|live) )?(?:price|cost|value|stock price|exchange rate|population|score) of (?!(?:this|that|it|my|the)\b).+?)(?: (?:right )?now| right)?", re.I),
+    re.compile(r"(?P<q>(?:what time|when) (?:does|do) (?!my\b)(?:the )?.+ (?:open|close|shut)s?(?: (?:today|tomorrow|tonight|on \w+day))?)", re.I),
+    re.compile(r"(?:(?:show|tell|read|get|give) me |what(?:'s| is| are) |check |look up )?(?:the |today'?s |this morning'?s )?(?P<q>(?:latest |top |local )?news(?: headlines)?(?: (?:from )?(?:today|this morning|tonight))?)", re.I),
+    re.compile(r"find out (?P<q>(?:how|what|when|where|who|why|which)\b(?!.*\b(?:my|this|that|these|i|we)\b).{8,})", re.I),
+    re.compile(r"search for (?P<q>(?:the (?:best|cheapest|latest|nearest|top|fastest|easiest)|a (?:good|cheap|simple|quick|easy)|how to|cheap|recipes?)\b(?!.*\b(?:my|this|that|these|file|folder|document|e-?mail|page)\b).{4,})", re.I),
+    re.compile(r"(?P<q>(?!.*\b(?:my|this|that|these)\b)convert .+ (?:dollars|euros|pounds|yen|francs|usd|eur|gbp|rupees|yuan|aud|cad))(?: to .+)?", re.I),
+]
+CREATE = re.compile(r"(?:create|make|add|start)(?: me)? (?:a |another )?(?:new )?(?:empty )?(?:(?P<folder>folder|directory)|(?:text )?file)(?: (?:on|in) (?:the |my )?(?P<a>desktop|documents|downloads)(?: folder)?)?"
+                    r" (?:called|named|with the name) (?P<name>.+?)(?: (?:on|in) (?:the |my )?(?P<b>desktop|documents|downloads)(?: folder)?)?", re.I)
 # one unit: factor to metre, kilogram, litre or square metre
 MEASURES = [
     {"kilomet(?:er|re)s?|km": 1000, "met(?:er|re)s?": 1, "centimet(?:er|re)s?|cm": .01, "millimet(?:er|re)s?|mm": .001, "miles?": 1609.344, "yards?": .9144, "feet|foot|ft": .3048, "inch(?:es)?": .0254},
@@ -222,7 +236,10 @@ def expression(text: str) -> str | None:
     s = re.sub(rf"\b(?:(?:{'|'.join([*ONES, *TENS, 'hundred', 'thousand'])})(?:[ -]+|\b)(?:and (?=(?:{'|'.join([*ONES, *TENS])})\b))?)+",
                lambda m: f" {number(m[0])} ", s)
     s = re.sub(r"(?:the )?square root of ([\d.]+)", lambda m: f"{math.sqrt(float(m[1]))!r}", s)
-    s = re.sub(r"([\d.]+) ?(?:%|percent) of", r"\1 / 100 *", s)
+    s = " ".join(s.split())
+    s = re.sub(r"(?<=\d) (?:dollars?|euros?|pounds?)\b|[$€£](?=\d)|^an? (?=\d)", "", s)
+    s = re.sub(r"([\d.]+) ?(?:%|percent) (?:tip )?(?:of|on)", r"\1 / 100 *", s)
+    s = f" {s} "
     for word, op in (("multiplied by", "*"), ("divided by", "/"), ("times", "*"), ("plus", "+"), ("minus", "-"), ("over", "/"), ("x", "*"), ("×", "*"), ("÷", "/")):
         s = re.sub(rf"(?<=[\d) ]){re.escape(word)}(?=[\d( ])", op, s)
     if re.search(r"\d-\d", text):
@@ -256,6 +273,24 @@ def calculate(text: str) -> str | None:
 
 def say(text: str) -> Command:
     return Command("say", {"text": text}, f'say "{text}"')
+
+
+def facts(s: str) -> Command | None:
+    for p in FACTS:
+        if m := p.fullmatch(s):
+            from .desktop import apps as _apps
+
+            target = _apps.search("google", s if "convert" in s.lower()[:8] else m["q"])
+            return Command("open", {"target": target, "text": target, "search": True}, f'open "{target}"')
+    return None
+
+
+def create(s: str) -> Command | None:
+    m = CREATE.fullmatch(s)
+    if not m or re.search(r"\b(?:and|then|with|from)\b", m["name"], re.I):
+        return None
+    cmd = parse_line(f'system {"newfolder" if m["folder"] else "newfile"} {(m["a"] or m["b"] or "desktop").lower()} "{m["name"].strip()}"')
+    return cmd if isinstance(cmd, Command) else None
 
 
 def question(s: str) -> Command | None:
@@ -389,10 +424,19 @@ def match(s: str, apps) -> Command | None:
         when = re.search(r"\b(tomorrow|tonight|this (?:morning|afternoon|evening|weekend|week)|next week|on \w+day|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", s, re.I)
         target = _apps.search("google", " ".join(["weather", *([when[1]] if when else []), *([place[1]] if place else [])]))
         return Command("open", {"target": target, "text": target}, f'open "{target}"')
-    return reminder(s) or words(s) or convert(s) or question(full.strip())
+    asked = ASK.sub("", s)
+    if asked != s and (cmd := match(asked, apps)) is not None and (cmd.verb == "say" or cmd.raw == "system playing now"):
+        return cmd
+    return reminder(s) or words(s) or convert(s) or create(s) or question(full.strip()) or facts(s)
 
 
-def is_remark(text: str) -> bool:
-    """Words after a finished request that ask for nothing."""
+REASON = re.compile(r"^(?:i (?:need|want|have|'ve got|would like) to\b(?!.*\b(?:see|hear|listen|watch|read|find|play|open)\b)|sorry\b|thanks?\b|thank you\b|people\b|someone\b|everyone\b|no one\b)", re.I)
+
+
+def is_remark(text: str, after: str = "open") -> bool:
+    """Words after a finished request that ask for nothing. "I need to" is a
+    reason after "pause", and a request after "open"."""
     s = text.strip(" .!?,")
+    if after != "open" and len(s.split()) <= 14 and "?" not in text and REASON.search(s) and not re.search(r"\b(?:and|then|you|please)\b", s, re.I):
+        return True
     return len(s.split()) <= 12 and "?" not in text and bool(REMARK.search(s)) and not WANTS.search(s)

@@ -47,6 +47,7 @@ SYSTEM = {  # what -> allowed values
     "volume": r"up|down|\d{1,3}", "sound": "on|off", "microphone": "on|off", "brightness": r"up|down|\d{1,3}",
     "media": r"play|pause|next|previous|(?:forward|back)(?: \d{1,5})?", "theme": "dark|light", "nightlight": "on|off",
     "screenshot": "screen|window", "desktop": "now", "lock": "now", "remind": r'\d{1,5} "[^"]{1,200}"',
+    "playing": "now", **dict.fromkeys(("newfolder", "newfile"), r'(?:desktop|documents|downloads) "[^"./\\][^"/\\]{0,80}"'),
 }
 sky_enabled = False
 VERB_ALIASES = {
@@ -189,13 +190,13 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
     if verb == "system":
         what, _, value = rest.partition(" ")
         what, value = what.lower(), value.strip()
-        value = value if what == "remind" else value.lower() or "now"
+        value = value if what in {"remind", "newfolder", "newfile"} else value.lower() or "now"
         if what not in SYSTEM:
             return None if raw[:1].isupper() else bad("system needs one of: " + ", ".join(SYSTEM))
         if not re.fullmatch(SYSTEM[what], value):
             return bad(f"system {what} needs: {SYSTEM[what]}")
         number, _, text = value.partition(" ")
-        args = {"what": what, "value": number, "text": _unquote(text)} if what in {"remind", "media"} else {"what": what, "value": value, "text": ""}
+        args = {"what": what, "value": number, "text": _unquote(text)} if what in {"remind", "media", "newfolder", "newfile"} else {"what": what, "value": value, "text": ""}
         return Command("system", args, raw, index)
     if verb == "watch":
         return Command("watch", {"text": _unquote(rest)}, raw, index) if rest[:1] in {'"', "'"} else None

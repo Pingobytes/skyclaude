@@ -66,7 +66,7 @@ def brightness(value: str) -> None:
         _dbus(bus, path, iface, "SetBrightness", "iu", (round(top * min(100, max(1, int(value))) / 100), 0))
 
 
-def media(value: str, seconds: int = 0) -> None:
+def _players() -> dict[str, str]:
     names = [n for n in _dbus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames")[0]
              if n.startswith("org.mpris.MediaPlayer2.") and not n.endswith(".playerctld")]
     states = {}
@@ -75,6 +75,21 @@ def media(value: str, seconds: int = 0) -> None:
             states[n] = _get(n, "/org/mpris/MediaPlayer2", PLAYER, "PlaybackStatus")
         except RuntimeError:
             continue
+    return states
+
+
+def playing(_value: str) -> str:
+    for n, state in _players().items():
+        if state == "Playing":
+            data = {k: v[1] for k, v in _get(n, "/org/mpris/MediaPlayer2", PLAYER, "Metadata").items()}
+            who, title = ", ".join(data.get("xesam:artist") or []), data.get("xesam:title", "")
+            if title:
+                return f"{title}, by {who}" if who else title
+    return "Nothing plays now."
+
+
+def media(value: str, seconds: int = 0) -> None:
+    states = _players()
     playing, paused = ([n for n, s in states.items() if s == want] for want in ("Playing", "Paused"))
     if value == "pause":
         who = playing
