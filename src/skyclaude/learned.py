@@ -2,7 +2,8 @@
 
 Only steps that do not depend on pixels are kept (open, window, tap, type,
 press). Numbers are filled in again: "calculate 77 times 29" also helps with
-"calculate 12 times 34". Claude looks at the result each time; if it has to
+"calculate 12 times 34". Words that were typed are filled in, too: after
+"search for cats in Spotify" it knows "look for the Beatles in Spotify". Claude looks at the result each time; if it has to
 repair something, the steps are forgotten.
 """
 from __future__ import annotations
@@ -11,11 +12,13 @@ import json
 import os
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote_plus, unquote_plus
 
 from .commands import Command, parse_line
 
-KEEP = {"open", "settle", "window", "tap", "type", "press"}
+KEEP = {"system", "open", "settle", "window", "tap", "type", "press"}
 IGNORE = {"say", "done", "note"}
 MAX_STEPS, MAX_ENTRIES = 12, 300
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -23,6 +26,47 @@ PRIVATE = re.compile(r"pass\s?word|pass\s?phrase|\bpin\b|\bcode\b|token|secret|\
 # The meaning of these changes with the moment. Claude has to look.
 MOMENT = re.compile(r"\b(?:it|this|that|these|those|them|again|same|other|another|here|there|more|less|undo|continue|next|previous|"
                     r"whenever|when|every|until|watch|wait|latest|newest|current|today|tomorrow|now|random)\b", re.I)
+
+
+SLOT = "\x01"  # the place of the words that change
+QUERY = re.compile(r"(?<==)[^&#\"]+")
+FILL = {"the", "a", "an", "my", "me", "up", "please", "some"}
+SAME = [{"open", "launch", "start", "show", "run"}, {"search", "look", "find"}, {"write", "type"}, {"app", "program"}]
+WEAK = FILL | {"for", "in", "on", "with", "to", "of", "and", "then", "into", "at", "from", "it", "that", "new"}
+BETWEEN = r"(?:[\s,]+(?:" + "|".join(sorted(FILL)) + r")\b)*"
+
+
+@lru_cache(MAX_ENTRIES * 2)
+def pattern(key: str) -> re.Pattern:
+    """The same request in slightly other words: "launch" for "open", with or without "the"."""
+    out = []
+    for word in re.findall(rf"{SLOT}|[^\s,{SLOT}]+", key):
+        if word == SLOT:
+            out.append(r"(?P<slot>\S.*?)")
+        elif word not in FILL:
+            same = next((g for g in SAME if word in g), {word})
+            out.append("(?:" + "|".join(re.escape(w) for w in sorted(same)) + ")")
+    return re.compile(rf"(?:(?:{'|'.join(sorted(FILL))}|can you|could you)\s+)*" + (BETWEEN + r"[\s,]+").join(out) + BETWEEN, re.I)
+
+
+def slot_of(request: str, raws: list[str]) -> str | None:
+    """The words of the request that were typed or searched, if they can change next time."""
+    found = set()
+    for raw in raws:
+        texts = []
+        if raw.startswith("type"):
+            cmd = parse_line(raw)
+            texts = [cmd.args["text"].strip()] if isinstance(cmd, Command) else []
+        elif raw.startswith('open "http'):
+            texts = [unquote_plus(v) for v in QUERY.findall(raw)]
+        for t in texts:
+            if len(t) > 2 and not re.search(r'["\\\n\d]', t) and len(re.findall(rf"(?<!\w){re.escape(t)}(?!\w)", request, re.I)) == 1:
+                found.add(t.lower())
+    if len(found) != 1:
+        return None
+    text = found.pop()
+    frame = set(re.findall(r"[a-z]{3,}", request.lower().replace(text, " "))) - WEAK
+    return text if len(frame) >= 2 else None  # "write X" alone says too little
 
 
 def shape(request: str) -> tuple[str, list[str]]:
@@ -71,6 +115,14 @@ class Memory:
                     line[0] = NUMBER.sub(lambda m: f"\x00{numbers.index(m.group())}\x00", line[0])
         elif numbers:
             key = request.lower().strip(" .!?,")  # only for exactly these numbers
+        text = slot_of(key, [raw for raw, _ in lines]) if not numbers else None
+        if text:
+            for line in lines:
+                if line[0].startswith("open"):
+                    line[0] = QUERY.sub(lambda m: SLOT if unquote_plus(m.group()).lower() == text else m.group(), line[0])
+                elif line[0].startswith(("type", "tap")):
+                    line[0] = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", SLOT, line[0], flags=re.I)
+            key = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", SLOT, key)
         self.items.pop(key, None)
         self.items[key] = {"steps": lines, "used": 0, "t": round(time.time())}
         while len(self.items) > MAX_ENTRIES:
@@ -83,19 +135,44 @@ class Memory:
         exact = request.lower().strip(" .!?,")
         key, numbers = shape(request)
         key = exact if exact in self.items else key
-        item = self.items.get(key)
+        item, words = self.items.get(key), ""
+        if item is None and not numbers:
+            found = self._like(request)
+            if found is None:
+                return None
+            key, words = found
+            item = self.items[key]
         if item is None:
             return None
         out = []
         try:
             for raw, app in item["steps"]:
-                cmd = parse_line(re.sub("\x00(\\d+)\x00", lambda m: numbers[int(m.group(1))], raw))
+                raw = re.sub("\x00(\\d+)\x00", lambda m: numbers[int(m.group(1))], raw)
+                cmd = parse_line(raw.replace(SLOT, quote_plus(words) if raw.startswith("open") else words))
                 if not isinstance(cmd, Command) or cmd.verb not in KEEP:
                     return None
                 out.append((cmd, app))
         except (IndexError, KeyError, TypeError, ValueError):
             return None
         return key, out
+
+    def _like(self, request: str) -> tuple[str, str] | None:
+        """(key, words for its free place) of the one remembered request that fits."""
+        said = re.sub(r"\s+", " ", request).strip(" .!?,")
+        hits = []
+        for key in self.items:
+            m = pattern(key).fullmatch(said) if "#" not in key else None
+            if m is None:
+                continue
+            words = (m.groupdict().get("slot") or "").strip()
+            if SLOT in key and (not 1 <= len(words.split()) <= 8 or re.search(r'["\\,;]|\b(?:and|then|but|or)\b', words, re.I)
+                                or PRIVATE.search(words) or MOMENT.search(words)):
+                continue
+            hits.append((key, words))
+        hits.sort(key=lambda h: len(h[0]), reverse=True)  # the one with the most fixed words
+        if len(hits) > 1 and len(hits[0][0]) == len(hits[1][0]):
+            return None
+        return hits[0] if hits else None
 
     def forget(self, key: str | None = None) -> None:
         if key is None:

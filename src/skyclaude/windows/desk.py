@@ -321,6 +321,8 @@ def window_action(window_id: str, action: str) -> bool:
     if action == "minimize":
         user.ShowWindow(h, 6)
         return True
+    if action == "close":  # like the X button: the program may ask to save
+        return bool(user.PostMessageW(h, 0x0010, 0, 0))
     if not _focus(h):
         raise RuntimeError("Windows did not let the window come to the front")
     if action == "maximize":

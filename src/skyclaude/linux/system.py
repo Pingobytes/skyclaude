@@ -1,0 +1,148 @@
+"""Volume, media, brightness, colors, screenshot and lock on KDE, without a click.
+
+Each action raises an error if it is not possible here. Then Claude does it by hand.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from . import kwin
+
+SINK, SOURCE = "@DEFAULT_AUDIO_SINK@", "@DEFAULT_AUDIO_SOURCE@"
+PLAYER, PROPS = "org.mpris.MediaPlayer2.Player", "org.freedesktop.DBus.Properties"
+
+
+def _run(*cmd: str, wait: bool = True) -> str:
+    if shutil.which(cmd[0]) is None:
+        raise RuntimeError(f"{cmd[0]} is not installed")
+    if not wait:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return ""
+    done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False)
+    if done.returncode:
+        raise RuntimeError(f"{cmd[0]} failed: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def _dbus(bus: str, path: str, iface: str, member: str, sig: str | None = None, body: tuple = ()):
+    with kwin._lock:
+        try:
+            return kwin._call(kwin._connection(), path, iface, member, sig, body, bus=bus)
+        except Exception as exc:
+            kwin._drop_connection()
+            raise RuntimeError(f"{bus} did not answer ({type(exc).__name__})") from exc
+
+
+def _get(bus: str, path: str, iface: str, name: str):
+    return _dbus(bus, path, PROPS, "Get", "ss", (iface, name))[0][1]
+
+
+def volume(value: str) -> None:
+    amount = {"up": "8%+", "down": "8%-"}.get(value) or f"{min(100, int(value))}%"
+    _run("wpctl", "set-volume", "-l", "1.0", SINK, amount)
+    if value != "down":
+        _run("wpctl", "set-mute", SINK, "0")
+
+
+def sound(value: str) -> None:
+    _run("wpctl", "set-mute", SINK, "0" if value == "on" else "1")
+
+
+def microphone(value: str) -> None:
+    _run("wpctl", "set-mute", SOURCE, "0" if value == "on" else "1")
+
+
+def brightness(value: str) -> None:
+    bus, root = "org.kde.Solid.PowerManagement", "/org/kde/ScreenBrightness"
+    if value in {"up", "down"}:
+        _dbus(bus, root, "org.kde.ScreenBrightness", "AdjustBrightnessRatio", "du", (0.15 if value == "up" else -0.15, 0))
+        return
+    for name in _get(bus, root, "org.kde.ScreenBrightness", "DisplaysDBusNames"):
+        path, iface = f"{root}/{name}", "org.kde.ScreenBrightness.Display"
+        top = _get(bus, path, iface, "MaxBrightness")
+        _dbus(bus, path, iface, "SetBrightness", "iu", (round(top * min(100, max(1, int(value))) / 100), 0))
+
+
+def media(value: str, seconds: int = 0) -> None:
+    names = [n for n in _dbus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames")[0]
+             if n.startswith("org.mpris.MediaPlayer2.") and not n.endswith(".playerctld")]
+    states = {}
+    for n in names:
+        try:
+            states[n] = _get(n, "/org/mpris/MediaPlayer2", PLAYER, "PlaybackStatus")
+        except RuntimeError:
+            continue
+    playing, paused = ([n for n, s in states.items() if s == want] for want in ("Playing", "Paused"))
+    if value == "pause":
+        who = playing
+    elif value == "play":
+        who = [] if playing else paused[:1]
+        if playing:
+            return
+    else:
+        who = (playing or paused)[:1]
+    if not who:
+        raise RuntimeError("no program plays anything")
+    for n in who:
+        if value in {"forward", "back"}:
+            _dbus(n, "/org/mpris/MediaPlayer2", PLAYER, "Seek", "x", ((seconds or 10) * (1_000_000 if value == "forward" else -1_000_000),))
+        else:
+            _dbus(n, "/org/mpris/MediaPlayer2", PLAYER, {"next": "Next", "previous": "Previous", "play": "Play", "pause": "Pause"}[value])
+
+
+def theme(value: str) -> None:
+    _run("plasma-apply-colorscheme", "BreezeDark" if value == "dark" else "BreezeLight")
+
+
+def nightlight(value: str) -> None:
+    where = "org.kde.KWin.NightLight", "/org/kde/KWin/NightLight", "org.kde.KWin.NightLight"
+    if not _get(*where, "enabled"):
+        raise RuntimeError("Night Light is not set up in System Settings")
+    if _get(*where, "inhibited") == (value == "on"):
+        _dbus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", ("Toggle Night Color",))
+
+
+def screenshot(value: str) -> str:
+    folder = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, check=False).stdout.strip() or str(Path.home())
+    path = Path(folder) / "Screenshots" / time.strftime("Screenshot_%Y%m%d_%H%M%S.png")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _run("spectacle", "-b", "-n", "-a" if value == "window" else "-f", "-o", str(path), wait=False)
+    return f"The screenshot is in {path.parent}."
+
+
+def desktop(_value: str) -> None:
+    """Show the desktop. A second time changes nothing."""
+    kwin.evaluate("workspace.stackingOrder.filter(w => w.normalWindow && w.minimizable && !w.minimized && "
+                  "(w.onAllDesktops || w.desktops.includes(workspace.currentDesktop))).map(w => { w.minimized = true; return 1; }).length")
+
+
+def lock(_value: str) -> None:
+    _run("loginctl", "lock-session")
+
+
+def remind(seconds: int, text: str) -> bool:
+    """A reminder that also comes if SkyClaude is closed. False: not possible here."""
+    try:
+        _run("systemd-run", "--user", "--quiet", "--collect", f"--on-active={seconds}s", "--timer-property=AccuracySec=1s",
+             "notify-send", "-a", "SkyClaude", "-u", "critical", "-h", "string:sound-name:alarm-clock-elapsed", "--", "SkyClaude", text[:200])
+        return True
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return False
+
+
+def private_window(app) -> None:
+    """Start the "new private window" entry of a browser."""
+    import shlex
+
+    section, found = "", None
+    for line in Path(app.path).read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("["):
+            section = line.lower()
+        elif line.startswith("Exec=") and "private" in section.replace("incognito", "private"):
+            found = [a for a in shlex.split(line[5:]) if not a.startswith("%")]
+    if not found:
+        raise RuntimeError(f"{app.name} has no entry for a private window")
+    _run(*found, wait=False)

@@ -2,7 +2,8 @@
 system Python (python3-gi, gir1.2-atspi-2.0).
 
 stdin, JSON lines: {"n": id, "pid": P, "title": "...", "client": [x, y, w, h], "buffer": [x, y, w, h]}.
-stdout: {"ready": 1}, {"n": id, "items": [[role, name, x, y, w, h], ...], "ms": M}; desktop coordinates.
+stdout: {"ready": 1}, {"n": id, "items": [[role, name, x, y, w, h, state], ...], "ms": M}; desktop coordinates.
+state: "on" or "off" for a check box and the like. A text field can have an empty name.
 
 Applications know only the place inside their own window. KWin knows where the
 window is. A window is used only if its size fits exactly one KWin window;
@@ -22,7 +23,9 @@ from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
 ROLES = {"push button", "button", "toggle button", "check box", "radio button", "list item", "menu item", "check menu item", "radio menu item",
          "menu", "page tab", "link", "tree item", "combo box", "entry", "push button menu", "switch", "icon", "table cell"}
+STATES = {"check box", "switch", "toggle button", "radio button", "check menu item", "radio menu item"}
 LIMIT_S = 0.4
+BROWSER_WAKES_S = 0.35
 MAX_ITEMS, MAX_CHILDREN, MAX_DEPTH = 400, 200, 40
 
 
@@ -43,10 +46,13 @@ def walk(node, out, end, depth=0):
         if depth and not node.get_state_set().contains(Atspi.StateType.SHOWING):
             return
         role, name = node.get_role_name(), (node.get_name() or "").strip()
-        if role in ROLES and name and node.get_state_set().contains(Atspi.StateType.ENABLED):
+        if role in {"entry", "combo box"} and not name:
+            name = (node.get_attributes() or {}).get("placeholder-text", "") or (node.get_description() or "")
+        if role in ROLES and (name or role in {"entry", "combo box"}) and node.get_state_set().contains(Atspi.StateType.ENABLED):
             e = node.get_extents(Atspi.CoordType.WINDOW)
             if e.width > 3 and e.height > 3:
-                out.append([role, " ".join(name.split())[:80], e.x, e.y, e.width, e.height])
+                out.append([role, " ".join(name.split())[:80], e.x, e.y, e.width, e.height,
+                            ("on" if node.get_state_set().contains(Atspi.StateType.CHECKED) else "off") if role in STATES else ""])
         if role in {"table", "tree table", "terminal", "document text"}:
             return  # can have thousands of cells
         for i in range(min(node.get_child_count(), MAX_CHILDREN)):
@@ -69,6 +75,7 @@ def top(msg):
                 node = app.get_child_at_index(k)
                 if node is None or not node.get_state_set().contains(Atspi.StateType.SHOWING):
                     continue
+                node.get_attributes()  # Chrome and Electron show their pages only after this question
                 e = node.get_extents(Atspi.CoordType.WINDOW)
                 for x, y, w, h in (msg["client"], msg["buffer"]):
                     if abs(e.width - w) <= 2 and abs(e.height - h) <= 2:
@@ -81,14 +88,21 @@ def top(msg):
     return fits[0] if len(fits) == 1 else None
 
 
+awake = set()  # programs that were asked before
+
+
 def read(msg):
     began = time.monotonic()
     out, found = [], top(msg)
     if found is not None:
         node, dx, dy = found
         walk(node, out, began + LIMIT_S)
+        while not out and msg["pid"] not in awake and time.monotonic() - began < BROWSER_WAKES_S:
+            time.sleep(0.03)
+            walk(node, out, began + LIMIT_S)
+        awake.add(msg["pid"])
         x0, y0, w0, h0 = msg["client"]
-        out = [[r, n, x + dx, y + dy, w, h] for r, n, x, y, w, h in out
+        out = [[r, n, x + dx, y + dy, w, h, s] for r, n, x, y, w, h, s in out
                if x0 <= x + dx + w / 2 < x0 + w0 and y0 <= y + dy + h / 2 < y0 + h0]
     return {"n": msg["n"], "items": out, "ms": round((time.monotonic() - began) * 1000)}
 

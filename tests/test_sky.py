@@ -51,8 +51,10 @@ def test_commands_exist_only_in_skyclaude():
 
 def test_instant_requests_and_the_rest(index):
     lane = InstantLane(index)
+    steps, rest = lane.split("open the calculator and make it look nice")
+    assert [s.command.raw for s in steps] == ['open "KCalc"'] and rest == "make it look nice"
     steps, rest = lane.split("open the calculator and calculate 12 times 34")
-    assert [s.command.raw for s in steps] == ['open "KCalc"'] and rest == "calculate 12 times 34"
+    assert [s.command.raw for s in steps] == ['open "KCalc"', 'type "12*34="'] and not rest
     for planner in ("open the web browser", "open secret", "delete all my files", "start the timer"):
         assert lane.split(planner) == ([], planner)  # unclear, hidden or not simple
     assert lane.split("open firefox", partial=True)[0] == []  # the speaker may go on
@@ -202,11 +204,11 @@ def test_voice_needs_the_name_and_never_repeats_a_step(index):
         ear = sky.Listener(s, None, wake=True)
         assert await ear.heard("open the calculator and dance", final=True) is None and not s.ran  # not for us
         assert await ear.heard("Claude, open the calculator", final=False) and not s.ran
-        assert await ear.heard("Claude, open the calculator and calc", final=False) == "calc"
-        assert await ear.heard("Claude, open the calculator and calculate 2 plus 2.", final=True) == "calculate 2 plus 2."
+        assert await ear.heard("Claude, open the calculator and mix", final=False) == "mix"
+        assert await ear.heard("Claude, open the calculator and mix two colors.", final=True) == "mix two colors."
         assert s.ran == ['open "KCalc"']
-        ear.speculate("calculate 2 plus 2.")
-        ear.speculate("calculate 2 plus 2.")
+        ear.speculate("mix two colors.")
+        ear.speculate("mix two colors.")
         assert len(s.plans) == 1 and s.plans[0][1] == ['open "KCalc" (ok)'] and not s.plans[0][2].is_set()
         assert await ear.heard("Claude, stop!", final=False) == "" and await ear.heard("Claude, stop.", final=True) == ""
         assert s.stops == 1

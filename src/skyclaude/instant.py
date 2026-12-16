@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import everyday
 from .commands import WINDOW_WORDS, Command, parse_line
 from .decide.local import RISKY
 from .desktop import apps as _apps
@@ -68,6 +69,7 @@ AppIndex, folder, search, website = _apps.AppIndex, _apps.folder, _apps.search, 
 class Instant:
     clause: str
     command: Command
+    plain: bool = False  # a fixed, harmless step from everyday.py: no safety check
 
 
 def clean(text: str) -> str:
@@ -88,6 +90,12 @@ class InstantLane:
         if line:
             cmd = parse_line(line.format(cx=size[0] // 2, cy=size[1] // 2))
             return Instant(s, cmd) if isinstance(cmd, Command) else None
+        for word in ("down", "up"):
+            if re.fullmatch(rf"scroll {word}" + everyday.LITTLE, s, re.I):
+                return self.match(f"scroll {word}", size)
+        cmd = everyday.match(s, self.apps)
+        if cmd is not None:
+            return Instant(s, cmd, cmd.verb != "press" or len(cmd.args["keys"]) > 1 or cmd.args["keys"] == ["f5"])
         hit = self.window(s) or self.find(s) or self.click(s)
         if hit is not None:
             return hit
@@ -106,6 +114,20 @@ class InstantLane:
         if target:
             return Instant(s, Command("open", {"target": target, "text": target}, f'open "{target}"'))
         return None
+
+    def there(self, clause: str, steps: list[Instant]) -> Instant | None:
+        """"open YouTube and search for cats": search on the page that was just opened."""
+        app = steps[-1].command.args.get("app") if steps and steps[-1].command.verb == "open" else None
+        if app and "calc" in f"{app.name} {app.path}".lower():
+            keys = everyday.sum_to_type(clean(clause))
+            return Instant(clause, Command("type", {"text": keys}, f'type "{keys}"'), True) if keys else None
+        m = everyday.SEARCH_THERE.fullmatch(clean(clause)) if steps else None
+        before = str(steps[-1].command.args.get("target", "")) if m else ""
+        site = next((name for name in ("youtube", "wikipedia", "github", "amazon", "reddit", "google") if f"//www.{name}." in before or f"//{name}." in before), None)
+        if m and steps[-1].command.args.get("app") is not None and self.apps.is_browser(steps[-1].command.args["app"]):
+            site = "google"
+        target = site and search(site, m["q"])
+        return Instant(clause, Command("open", {"target": target, "text": target, "search": True}, f'open "{target}"')) if target else None
 
     def window(self, s: str) -> Instant | None:
         for pattern, action in WINDOW:
@@ -159,6 +181,8 @@ class InstantLane:
         """
         steps: list[Instant] = []
         rest = text.strip()
+        if not partial and (whole := everyday.match(clean(rest), self.apps)) is not None:  # "what is 5 and 3", "remind me to eat and drink at 4"
+            return [Instant(clean(rest), whole, whole.verb != "press" or len(whole.args["keys"]) > 1)], ""
         while rest:
             m = SPLIT.search(rest)
             if m is None and partial:
@@ -167,7 +191,12 @@ class InstantLane:
             if not clean(clause):
                 rest = tail
                 continue
-            hit = self.match(clause, size)
+            if steps and everyday.is_remark(rest):
+                return ([], text) if partial else (steps, "")  # "mute it, the neighbors will hear"
+            hit = self.there(clause, steps) or self.match(clause, size)
+            if hit is not None and steps and hit.command.raw == steps[-1].command.raw:
+                rest = tail  # "minimize everything and show the desktop"
+                continue
             if hit is None or (hit.command.args.get("search") and clean(tail)):
                 break  # "google salt and pepper" is one search
             steps.append(hit)

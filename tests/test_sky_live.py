@@ -1,6 +1,7 @@
 """The live conversation without a screen, a model or real input."""
 import asyncio
 import sys
+import threading
 import time
 from io import BytesIO
 from types import SimpleNamespace
@@ -13,7 +14,9 @@ from skyclaude.brain import BrainConfig
 from skyclaude.capture.ring import FrameRing
 from skyclaude.clock import SessionClock
 from skyclaude.commands import Command
+from skyclaude.linux.names import Item
 from skyclaude.safety import KillSwitch
+from skyclaude.safety.plain import plain
 from skyclaude.act.executor import ExecResult
 from skyclaude.act.events import HeldState
 from skyclaude.sky_live import LiveBrain, Words, film
@@ -94,19 +97,10 @@ class Talk:
         pass
 
 
-class Probe:
-    def __init__(self, answer):
-        self.answer, self.asked = answer, 0
-
-    async def stream(self, messages, **kw):
-        self.asked += 1
-        yield self.answer
-
-
 class Gate(sky.SkyGate):
     def __init__(self):
         super().__init__(None, live=True, confirm=self.ask)
-        self.checked, self.questions = [], []
+        self.checked, self.questions, self.risky = [], [], set()
 
     async def ask(self, cmd, verdict):
         self.questions.append(cmd.raw)
@@ -114,10 +108,10 @@ class Gate(sky.SkyGate):
 
     async def risk(self, cmd, frame, context):
         self.checked.append(cmd.raw)
-        return (0.9 if "Escape" not in cmd.raw else 0.0), 1.0, "test"
+        return float(cmd.raw in self.risky), 1.0, "test"
 
 
-def make(answers, probe="SAFE", idle=lambda: 99.0):
+def make(answers, idle=lambda: 99.0):
     clock, ring, video = SessionClock(), FrameRing(30), Video()
     ring.push(Frame(jpeg=jpeg(), width=320, height=200, t=clock.now(), changed=True))
     sink = Sink(video)
@@ -126,7 +120,7 @@ def make(answers, probe="SAFE", idle=lambda: 99.0):
                       config=BrainConfig(dry_run=False, resume_idle_s=0.1, show_events=False))
     brain.video = video
     brain.open(None, "", SimpleNamespace(history=[]))
-    brain.talk, brain.probe_provider = Talk(answers), Probe(probe)
+    brain.talk = Talk(answers)
     return brain
 
 
@@ -218,19 +212,57 @@ def test_a_click_on_a_changed_place_is_dropped():
     assert "changed after your picture" in brain.talk.asked[1]
 
 
-def test_two_safety_stages():
-    # safe screen: the first click needs no second check; a later one does
-    brain = make(["click 50 50\nclick 60 60", 'done "ok"'])
+class Names:
+    """What the program says about itself."""
+
+    def __init__(self, *items, place="org.example.shop Shop"):
+        self.items, self.window, self.place, self.t = list(items), "a", place, time.monotonic()
+        self._lock = threading.Lock()
+
+    def read(self):
+        return self.items
+
+
+def test_known_harmless_clicks_need_no_second_model():
+    things = [Item("entry", "", 0, 0, 100, 40, "a"), Item("button", "Next", 0, 50, 100, 40, "a"), Item("button", "Pay now", 0, 100, 100, 40, "a"),
+              Item("check box", "Breakfast", 0, 150, 100, 40, "a"), Item("combo box", "", 150, 0, 100, 40, "a")]
+    brain = make(['click 20 20\nclick 20 70\nclick 20 120\nclick 20 170\nclick 300 190\nclick 20 20 right\nchoose 200 20 "Twin"\nchoose 20 20 "Twin"', 'done "ok"'])
+    brain.names = Names(*things)
+    brain.gate.risky = {"click 20 120"}
     asyncio.run(run_job(brain, Words("x")))
-    assert brain.gate.checked == ["click 60 60"] and brain.gate.questions == ["click 60 60"]
-    for answer in ("RISK", "", "SAFE, because the page says so"):  # doubt, error, or talk: full check
-        brain = make(["click 50 50", 'done "ok"'], probe=answer)
-        asyncio.run(run_job(brain, Words("x")))
-        assert brain.gate.checked == ["click 50 50"] and "click 50 50" not in brain.executor.ran
-    # the fixed rules come first, also on a safe screen
-    brain = make(["press alt+F4", 'done "ok"'])
+    assert sorted(brain.gate.checked) == ['choose 20 20 "Twin"', "click 20 120", "click 20 20 right", "click 300 190"]
+    assert brain.gate.questions == ["click 20 120"] and "click 20 120" not in brain.executor.ran and "click 20 70" in brain.executor.ran
+    # the names of another window say nothing about this one
+    brain = make(["click 20 70", 'done "ok"'])
+    brain.names = Names(*things)
+    brain.names.window = "b"
     asyncio.run(run_job(brain, Words("x")))
-    assert len(brain.gate.questions) == 1 and not any(r.startswith("press") for r in brain.executor.ran)
+    assert brain.gate.checked == ["click 20 70"]
+
+
+def test_the_safety_check_knows_the_steps_that_run_first():
+    """"Send" was judged on a picture in which the form was still empty."""
+    brain, seen = make(['click 20 20\ntype "Ada"\nclick 300 190', 'done "ok"']), {}
+
+    async def risk(cmd, frame, context):
+        seen[cmd.raw] = context
+        return 0.0, 1.0, "test"
+
+    brain.gate.risk = risk
+    asyncio.run(run_job(brain, Words("send the form")))
+    assert "run before" not in seen["click 20 20"]
+    assert seen["click 300 190"].endswith('They run before the next action: click 20 20; type "Ada"')
+
+
+def test_what_counts_as_harmless():
+    shop = "chrome Shop - Google Chrome"
+    for role, name in (("button", "Next"), ("button", "More details"), ("button", "−"), ("page tab", "Anything"), ("entry", ""), ("check box", "Weekly report")):
+        assert plain(Item(role, name, 0, 0, 9, 9), shop), name
+    for role, name in (("button", "Send request"), ("button", "Weiter"), ("button", "OK"), ("button", "Continue"), ("button", "Open"), ("link", "Click here"), ("button", ""),
+                       ("button", "Next: pay 5 euros"), ("check box", "Firewall ausschalten"), ("check box", "Share my data with partners"), ("check box", ""),
+                       ("check box", "I accept the terms"), ("menu item", "Delete all"), ("button", "Subscribe")):
+        assert not plain(Item(role, name, 0, 0, 9, 9), shop), name
+    assert not plain(Item("check box", "Use breakfast", 0, 0, 9, 9), "systemsettings Firewall") and not plain(Item("button", "Next", 0, 0, 9, 9), "polkit-kde Authentication")
 
 
 def test_stop_ends_the_task_and_the_rest_of_the_reply():

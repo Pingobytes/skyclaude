@@ -1,0 +1,54 @@
+"""Is this click clearly harmless? Decided on this computer, in microseconds.
+
+The program itself says what is under the click (accessibility names). Only a
+short list of known harmless things passes. Everything else, every unknown
+name and every other language goes to the model that checks the screen.
+"""
+from __future__ import annotations
+
+import re
+
+# To click here only moves the cursor, opens a list or shows another page of the same window.
+QUIET_ROLES = {"entry", "combo box", "page tab"}
+CHOICES = {"check box", "radio button", "switch", "toggle button", "radio menu item", "check menu item"}
+HARMLESS = re.compile(
+    r"(?:(?:go )?(?:next|back|forward|previous)(?: (?:page|month|year|step|day|week))?|(?:show|view|see|hide|less|more)(?: (?:more|less|all|details|options|info))?|"
+    r"(?:more )?(?:details|options|information|info|tools|filters?)|search|find|filter|sort(?: by [\w ]{2,20})?|expand(?: all)?|collapse(?: all)?|"
+    r"zoom (?:in|out)|increase|decrease|plus|minus|add to (?:cart|basket|bag)|cancel|go back|not now|later|skip|undo|redo|refresh|reload|help|about|home|menu|"
+    r"overview|settings|preferences|contents|search tabs|new tab|minimi[sz]e|maximi[sz]e|restore|"
+    r"[-+−–×÷*/=.,%()<>‹›«»]|\d{1,4}|[a-z]|one|two|three|four|five|six|seven|eight|nine|zero|add|subtract|multiply|divide|equals|decimal point|percentage|clear|all clear)",
+    re.I)
+# A choice with one of these words can weaken the computer, share something or cost money.
+DELICATE = re.compile(
+    r"\b(?:delete|remove|erase|wipe|format|reset|buy|pay|order|purchase|subscri\w*|donate|agree|accept|terms|consent|allow|permit|grant|trust|permission\w*|"
+    r"firewall|protect\w*|secur\w*|password\w*|encrypt\w*|admin\w*|root|remote\w*|shar\w+|public|visible|everyone|publish|sync\w*|upload|backup|send|post|"
+    r"disable\w*|turn off|switch off|never|always|autostart|auto\w*|install\w*|update\w*|unknown|untrusted|script\w*|macro\w*|debug\w*|developer|location|camera|microphone|"
+    r"track\w*|cookies?|payment|card|billing|premium|upgrade|trial|insurance|protection|express)\b", re.I)
+SYSTEM_WINDOWS = re.compile(r"settings|polkit|kcm|auth|install|discover|software|update|password|keepass|wallet|bank|konsole|terminal", re.I)
+
+
+def under(items: list, x: float, y: float):
+    """The smallest named thing at this place of the desktop."""
+    there = [i for i in items if i.x <= x < i.x + i.w and i.y <= y < i.y + i.h]
+    return min(there, key=lambda i: i.w * i.h) if there else None
+
+
+def plain(item, window: str) -> bool:
+    """window: name and title of the window."""
+    name = " ".join(item.name.split()).strip(" .…:")
+    if SYSTEM_WINDOWS.search(window):
+        return item.role in {"entry", "page tab"} or (item.role == "button" and window.lower().startswith("org.kde.kcalc"))
+    if item.role in QUIET_ROLES:
+        return True
+    if item.role in CHOICES:
+        # Letters of other languages: the words below would not be found.
+        return bool(name) and name.isascii() and bool(ENGLISH.search(name)) and not DELICATE.search(name)
+    return bool(HARMLESS.fullmatch(name))
+
+
+# At least one small common word or a clear English name: "Breakfast" yes, "Firewall ausschalten" no.
+ENGLISH = re.compile(
+    r"\b(?:the|a|an|my|me|of|to|for|in|on|with|and|or|no|yes|all|any|show|use|only|send me|daily|weekly|monthly|report|reports|newsletter|breakfast|lunch|dinner|"
+    r"small|medium|large|red|green|blue|black|white|single|double|twin|one|two|three|first|second|left|right|top|bottom|morning|evening|afternoon|today|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|male|female|other|none|bold|italic|underline|case|word|words|wrap|grid|list|month|week|day|"
+    r"gift|window|seat|aisle|vegetarian|vegan|standard|economy|adult|child|children|alerts?|reminders?|done|completed|email|phone|text|size|dark|light)\b", re.I)

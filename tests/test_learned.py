@@ -77,6 +77,28 @@ def test_memory_stops_if_another_app_has_the_keyboard(memory):
 def test_risky_buttons_are_checked_also_from_memory(memory):
     memory.learn("send the letter", [('tap "Send"', "kcalc")])
     brain = make(['done "no"'])
-    brain.memory = memory
+    brain.memory, brain.gate.risky = memory, {'tap "Send"'}
     asyncio.run(run_job(brain, Words("send the letter")))
     assert brain.gate.checked == ['tap "Send"'] and brain.gate.questions == ['tap "Send"'] and 'tap "Send"' not in brain.executor.ran
+
+
+def test_words_are_filled_in_again(memory):
+    assert memory.learn("search for cats in Spotify", [('open "Spotify"', ""), ('press ctrl+k', "spotify"), ('type "cats\\n"', "spotify")])
+    assert raws(memory.recall("Look for the Beatles in Spotify, please")) == ['open "Spotify"', "press ctrl+k", 'type "the Beatles\\n"'] or \
+        raws(memory.recall("Look for the Beatles in Spotify"))[2] == 'type "Beatles\\n"'
+    assert memory.learn("find jazz on the radio site", [('open "https://radio.example/find?q=jazz&x=1"', "")])
+    assert raws(memory.recall("search rock & roll on radio site")) == ['open "https://radio.example/find?q=rock+%26+roll&x=1"']
+    for other in ("search for cats in Steam", "search for cats in Spotify and play the first", "search for my password in Spotify", "delete cats in Spotify",
+                  "search for that in Spotify", 'search for "x" in Spotify', "cats in Spotify"):
+        assert memory.recall(other) is None, other
+
+
+def test_the_same_request_in_other_words(memory):
+    assert memory.learn("open the mixer app", [('open "Mixer"', "")])
+    assert raws(memory.recall("Can you launch mixer program")) == ['open "Mixer"']
+    assert memory.recall("close the mixer app") is None and memory.recall("open the mixer app twice") is None
+
+
+def test_too_little_to_generalize(memory):
+    assert memory.learn("write hello", [('type "hello"', "kate")])
+    assert memory.recall("write goodbye") is None and raws(memory.recall("write hello")) == ['type "hello"']

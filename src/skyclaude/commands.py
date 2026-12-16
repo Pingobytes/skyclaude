@@ -37,10 +37,17 @@ VERBS = {
 #   show X Y W H "text"                point at something for the user
 #   whenever "text" [with "text"] click|press KEY|say "text"   a local reader reacts when the text appears
 #   tap "text" ["text" ...]            click the button with this text, then the next one as soon as it is there
+#   system WHAT VALUE                  volume, media, brightness, theme, screenshot, ... without a click
+#   choose X Y "option"                pick an option in a drop-down list
 #   watch "text"                       live mode: nothing to do until the screen changes
-SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap"}
-WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "left", "right", "top", "bottom",
+SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose"}
+WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "close", "left", "right", "top", "bottom",
                 "top-left", "top-right", "bottom-left", "bottom-right"}
+SYSTEM = {  # what -> allowed values
+    "volume": r"up|down|\d{1,3}", "sound": "on|off", "microphone": "on|off", "brightness": r"up|down|\d{1,3}",
+    "media": r"play|pause|next|previous|(?:forward|back)(?: \d{1,5})?", "theme": "dark|light", "nightlight": "on|off",
+    "screenshot": "screen|window", "desktop": "now", "lock": "now", "remind": r'\d{1,5} "[^"]{1,200}"',
+}
 sky_enabled = False
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -179,6 +186,17 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
                 return bad("whenever: unknown key")
             args["press"] = key
         return Command("whenever", args, raw, index)
+    if verb == "system":
+        what, _, value = rest.partition(" ")
+        what, value = what.lower(), value.strip()
+        value = value if what == "remind" else value.lower() or "now"
+        if what not in SYSTEM:
+            return None if raw[:1].isupper() else bad("system needs one of: " + ", ".join(SYSTEM))
+        if not re.fullmatch(SYSTEM[what], value):
+            return bad(f"system {what} needs: {SYSTEM[what]}")
+        number, _, text = value.partition(" ")
+        args = {"what": what, "value": number, "text": _unquote(text)} if what in {"remind", "media"} else {"what": what, "value": value, "text": ""}
+        return Command("system", args, raw, index)
     if verb == "watch":
         return Command("watch", {"text": _unquote(rest)}, raw, index) if rest[:1] in {'"', "'"} else None
     if verb == "settle":
@@ -189,6 +207,13 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if not m or m.group(1).lower() not in WINDOW_WORDS:
             return None if raw[:1].isupper() else bad("window needs an action: " + "|".join(sorted(WINDOW_WORDS)))
         return Command("window", {"action": m.group(1).lower(), "app": _unquote(m.group(2) or "")}, raw, index)
+    if verb == "choose":
+        m = re.fullmatch(r'(\d+)[ ,]+(\d+)[ ,]+"([^"]{1,80})"', rest)
+        if not m:
+            return None if raw[:1].isupper() else bad('use: choose X Y "Option"')
+        if not in_bounds(int(m[1]), int(m[2])) or not m[3].isprintable():
+            return bad("choose: outside screenshot")
+        return Command("choose", {"x": int(m[1]), "y": int(m[2]), "text": m[3]}, raw, index)
     if verb == "show":
         m = re.fullmatch(r"(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)\s+(\S.*)", rest)
         if not m:

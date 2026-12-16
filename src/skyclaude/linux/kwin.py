@@ -217,7 +217,7 @@ TILES = {  # share of the free screen area: x, y, width, height
     "top-left": (0, 0, .5, .5), "top-right": (.5, 0, .5, .5), "bottom-left": (0, .5, .5, .5),
     "bottom-right": (.5, .5, .5, .5),
 }
-WINDOW_ACTIONS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", *TILES}
+WINDOW_ACTIONS = {"focus", "close", "minimize", "maximize", "restore", "fullscreen", "other-screen", *TILES}
 
 
 def window_action(window_id: str, action: str) -> bool:
@@ -225,7 +225,7 @@ def window_action(window_id: str, action: str) -> bool:
     if action not in WINDOW_ACTIONS:
         raise ValueError(f"unknown window action {action!r}")
     body = {
-        "focus": "", "minimize": "w.minimized = true;", "maximize": "w.fullScreen = false; w.setMaximize(true, true);",
+        "focus": "", "close": "w.closeWindow();", "minimize": "w.minimized = true;", "maximize": "w.fullScreen = false; w.setMaximize(true, true);",
         "restore": "w.fullScreen = false; w.setMaximize(false, false);", "fullscreen": "w.fullScreen = true;",
         "other-screen": "const s = workspace.screens; workspace.sendClientToScreen(w, s[(s.indexOf(w.output) + 1) % s.length]);",
     }.get(action)
@@ -234,7 +234,7 @@ def window_action(window_id: str, action: str) -> bool:
         body = ("w.fullScreen = false; w.setMaximize(false, false); const a = workspace.clientArea(KWin.MaximizeArea, w);"
                 f"w.frameGeometry = {{x: a.x + a.width * {x}, y: a.y + a.height * {y}, "
                 f"width: a.width * {width}, height: a.height * {height}}};")
-    if action != "minimize":
+    if action not in {"minimize", "close"}:
         body = "w.minimized = false; workspace.activeWindow = w;" + body
     return bool(evaluate(f"(() => {{ const w = workspace.stackingOrder.find(w => String(w.internalId) === "
                          f"{json.dumps(window_id)}); if (!w) return false; {body} return true; }})()"))

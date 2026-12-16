@@ -23,6 +23,7 @@ class Item:
     w: float
     h: float
     window: str = ""
+    state: str = ""  # "on" or "off"
 
     @property
     def center(self) -> tuple[float, float]:
@@ -42,6 +43,7 @@ class Names:
         self.window = ""
         self.t = 0.0
         self.ms = 0
+        self.place = ""  # program and title of that window
 
     def start(self, timeout: float = 3.0) -> "Names":
         self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -71,6 +73,7 @@ class Names:
                 self.items, self.window = [], ""
                 return []
             self._n += 1
+            began = time.monotonic()
             try:
                 self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}}).encode() + b"\n")
                 self.proc.stdin.flush()
@@ -80,8 +83,8 @@ class Names:
             after = self.desk.active_place()
             if msg is None or after is None or any(after[k] != win[k] for k in ("id", "client")):
                 return []  # the window moved or changed while we read it
-            self.items = [Item(*i, window=win["id"]) for i in msg["items"]]
-            self.window, self.t, self.ms = win["id"], time.monotonic(), msg.get("ms", 0)
+            self.items = [Item(*i[:6], window=win["id"], state=i[6] if len(i) > 6 else "") for i in msg["items"]]
+            self.window, self.t, self.ms, self.place = win["id"], began, msg.get("ms", 0), f"{win.get('app', '')} {win['title']}"
             return self.items
 
     def stop(self) -> None:
