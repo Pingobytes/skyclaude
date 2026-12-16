@@ -34,6 +34,7 @@ from .instant import harmless
 from .learned import IGNORE, Memory, shape
 from .linux.names import same_name
 from .safety.gate import Verdict
+from . import everyday
 from .safety.plain import DELICATE, named, plain, under
 from .sky import NOT_FOR_ME, Session, SkyBrain, notify, settle, tell, window_list
 from .types import Frame
@@ -869,6 +870,7 @@ class LiveSession(Session):
 
     async def _warm(self) -> None:
         self.system += LIVE_PROMPT
+        self._cities = asyncio.ensure_future(asyncio.to_thread(everyday.cities))  # 60 ms that nobody has to wait for later
         self._first, _ = await asyncio.gather(self.provider.converse(self.system), self._warm_judge())
 
     def plan(self, text: str, done: list[str], hold: asyncio.Event | None = None) -> asyncio.Task:

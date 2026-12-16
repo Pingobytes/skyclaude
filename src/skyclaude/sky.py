@@ -1097,12 +1097,19 @@ class Listener:
         def speakers(pcm: bytes, rate: int, final: bool = False) -> bool | None:
             return self.detector.from_speakers(len(pcm) / 2 / rate, final) if self.detector is not None and rate == 16000 else False
 
+        async def recognize(pcm: bytes, rate: int) -> str:
+            try:
+                return await self.stt.transcribe(pcm, rate)
+            except (RuntimeError, OSError, asyncio.TimeoutError) as exc:  # one lost sentence must not end the listening
+                self.s.out(f"speech recognition failed, please say it again: {str(exc)[:120]}")
+                return ""
+
         async def partial(pcm: bytes, rate: int, pause: int) -> None:
             """pause: its number, 0 while you talk"""
             nonlocal known
             if speakers(pcm, rate) is not False:
                 return  # a video talks, or it is too early to know
-            text = await self.stt.transcribe(pcm, rate)
+            text = await recognize(pcm, rate)
             if invented(text, len(pcm) / 2 / rate):
                 return
             tell("words", text)
@@ -1163,7 +1170,7 @@ class Listener:
                         self.withdraw()
                         tell("nothing")
                         continue
-                    text = known[1] if paused and known[0] == pauses and self.ran and not self.planned else await self.stt.transcribe(ev.pcm, rate)
+                    text = known[1] if paused and known[0] == pauses and self.ran and not self.planned else await recognize(ev.pcm, rate)
                     if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate):
                         self.withdraw()
                         tell("nothing")

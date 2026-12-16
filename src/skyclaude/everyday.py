@@ -130,7 +130,7 @@ MEASURES = [
 CONVERT = re.compile(r"(?:convert|what(?:'s| is| are)|how much (?:is|are))\s+(?P<n>.+?)\s+(?P<a>(?:degrees )?[a-z]+)\s+(?:to|in|into)\s+(?P<b>(?:degrees )?[a-z]+)|"
                      r"how many\s+(?P<b2>[a-z]+)\s+(?:are|is)(?: in)?\s+(?P<n2>.+?)\s+(?P<a2>[a-z]+)", re.I)
 # Words to write as they are. "Type my address" or "type hello and send it" is work for Claude.
-DICTATE = re.compile(r"type\s+(?P<q>[\"“']?)(?P<t>(?!(?:my|the|a|an|this|that|it|in|out|up|something|what|whatever|down|some|your|his|her)\b).{2,400}?)[\"”']?", re.I | re.S)
+DICTATE = re.compile(r"type\s+(?P<q>[\"“']?)(?P<t>(?!(?:my|the|a|an|this|that|it|in|out|up|something|what|whatever|down|some|your|his|her)\b).{2,2000}?)[\"”']?", re.I | re.S)
 DO_MORE = re.compile(r"\b(?:and|then)\s+(?:then\s+)?(?:press|hit|send|click|save|open|search|go|submit|close|post|delete|select|copy|paste|make|print|type)\b|"
                      r"\b(?:in|into|to|on|at)\s+(?:the|my|this|that|a|here|there|discord|word|google|slack|whatsapp|notepad|search)\b|\benter\b|[\"\n\\]", re.I)
 SEARCH_THERE = re.compile(r"(?:search|look)(?: for| up)?\s+(?P<q>.+)", re.I)
