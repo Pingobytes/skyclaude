@@ -1,0 +1,97 @@
+"""This side of names_worker.py: which named buttons does the active window have?"""
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import kwin
+
+WORKER = Path(__file__).with_name("names_worker.py")
+PYTHON = "/usr/bin/python3"
+
+
+@dataclass(frozen=True)
+class Item:
+    role: str
+    name: str
+    x: float  # desktop coordinates
+    y: float
+    w: float
+    h: float
+    window: str = ""
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.x + self.w / 2, self.y + self.h / 2
+
+
+class Names:
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+        self._n = 0
+        self.items: list[Item] = []  # the newest answer
+        self.window = ""
+        self.t = 0.0
+        self.ms = 0
+
+    def start(self, timeout: float = 3.0) -> "Names":
+        self.proc = subprocess.Popen([PYTHON, "-I", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if not self._line(timeout):
+            self.stop()
+            raise RuntimeError("button names are not available (needs python3-gi and gir1.2-atspi-2.0)")
+        return self
+
+    def _line(self, timeout: float) -> dict | None:
+        timer = threading.Timer(timeout, self.proc.kill)
+        timer.start()
+        try:
+            line = self.proc.stdout.readline()
+            return json.loads(line) if line else None
+        except ValueError:
+            return None
+        finally:
+            timer.cancel()
+
+    def read(self) -> list[Item]:
+        """Blocking, 10 to 150 ms. Empty if the application has no tree."""
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None:
+                return []
+            win = kwin.active_place()
+            if win is None:
+                self.items, self.window = [], ""
+                return []
+            self._n += 1
+            try:
+                self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("pid", "title", "client", "buffer")}}).encode() + b"\n")
+                self.proc.stdin.flush()
+                msg = self._line(3.0)
+            except OSError:
+                msg = None
+            after = kwin.active_place()
+            if msg is None or after is None or any(after[k] != win[k] for k in ("id", "client")):
+                return []  # the window moved or changed while we read it
+            self.items = [Item(*i, window=win["id"]) for i in msg["items"]]
+            self.window, self.t, self.ms = win["id"], time.monotonic(), msg.get("ms", 0)
+            return self.items
+
+    def stop(self) -> None:
+        if self.proc is not None:
+            try:
+                self.proc.stdin.close()  # it puts the accessibility switch back
+                self.proc.wait(1.5)
+            except (OSError, subprocess.TimeoutExpired):
+                self.proc.kill()
+                self.proc.wait()
+
+
+def same_name(a: str, b: str) -> bool:
+    def plain(s: str) -> str:
+        return " ".join(s.lower().replace("&", " and ").replace("_", "").rstrip(" .…:").split())
+
+    return plain(a) == plain(b)

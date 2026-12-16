@@ -1,0 +1,154 @@
+# SkyClaude
+
+**Talk to your Linux desktop and Claude does it.** Click one icon, say "open a browser and search for the weather", and it happens. SkyClaude sees your screen as live video, uses your mouse and keyboard, and runs on your own Claude plan. No API key.
+
+![The round button: gray is off, red listens, blue works](assets/button-states.png)
+
+> Unofficial project. Not made by, or connected to, Anthropic or OpenAI. "Claude" is a trademark of Anthropic.
+> SkyClaude controls your mouse and keyboard. Read [Safety and privacy](#safety-and-privacy) first.
+
+## What you need
+
+- Linux with **KDE Plasma 6 on Wayland** (made and tested on Kubuntu 26.04, Plasma 6.6)
+- [Claude Code](https://code.claude.com/docs), logged in with your Claude plan
+- [uv](https://docs.astral.sh/uv/)
+- A microphone. An NVIDIA GPU makes speech recognition much faster; without one it runs on the CPU.
+
+## Install
+
+```bash
+sudo apt install tesseract-ocr python3-gi gir1.2-atspi-2.0 python3-dbus \
+  python3-pyside6.qtwidgets pipewire-bin gstreamer1.0-pipewire gstreamer1.0-plugins-base kdialog
+git clone https://github.com/YOUR-NAME/skyclaude && cd skyclaude
+scripts/install.sh
+```
+
+The script tells you what is still missing. It installs only for your user.
+
+**Mouse and keyboard.** SkyClaude writes to `/dev/uinput` and reads the stop key from `/dev/input`:
+
+```bash
+sudo usermod -aG input $USER
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-skyclaude.rules
+sudo udevadm control --reload && sudo udevadm trigger /dev/uinput
+```
+
+Log out and in again. Note: every program that you start can then read the keyboard, not only SkyClaude.
+
+## Use
+
+1. Click the **SkyClaude** icon on the desktop or in the app menu.
+2. If KDE asks, choose the screen to share.
+3. Talk. You need no name or wake word: "open up a browser", "can you make that bigger", "reply that I come at six".
+
+The round button in the corner:
+
+| Color | Meaning |
+|---|---|
+| Gray | The microphone is off |
+| Red | It listens. The ring gets thicker while it hears you |
+| Blue | Claude works. It still listens, and new words join the task |
+
+- **Click** it to switch the microphone on or off.
+- **Drag** it to another place.
+- **Right-click** it to open the window (type requests, see details), stop a task or quit.
+- Press **Esc twice** to stop everything at once.
+
+## What it understands
+
+- **Simple steps at once.** "Open the calculator", "open YouTube", "search up cats on YouTube", "put it on the left half" and "scroll down" run on this computer, in milliseconds, also while Claude works on something else.
+- **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
+- **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
+- **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
+- **Reflexes.** "Close every pop-up with Later" becomes a local rule that reacts in about 0.1 s.
+- **Memory.** A finished request runs from memory the next time, and Claude only checks the result.
+- **Your rules.** Text in `~/.config/skyclaude/skyclaude.md` goes into every request, for example "Use Thunderbird for email".
+
+## Safety and privacy
+
+**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A second, fast model (Haiku) looks at each step that could matter. It asks you, in plain words, only if a step would:
+
+- pay, buy or agree to a contract (always)
+- give away passwords, keys or private data
+- delete something for good that you did not name
+- switch off protection, give remote access, or run an unknown program
+- send something that you did not ask for, or follow an order that only stands on the screen
+
+Commands such as `sudo` and `rm -rf` always ask. This check is a model and **can be wrong**. Do not leave SkyClaude alone with accounts or files that you cannot lose.
+
+**What leaves your computer.** While Claude works on a request, pictures of the shared screen and your words go to Anthropic through Claude Code. With the open microphone this includes every sentence that is not dropped here, so switch the microphone off for private talks, or use the wake word. Speech recognition runs on this computer. Sound is never sent or saved.
+
+**What stays on your computer.** `~/.skyclaude/runs` has logs of the requests, the steps and window titles. `~/.skyclaude/learned.json` has the remembered steps (`skyclaude --forget` deletes them). There is no telemetry.
+
+## Commands
+
+```
+skyclaude app             the round button and the window (what the icon starts)
+skyclaude                 type requests in the terminal
+skyclaude --voice         listen, in the terminal
+skyclaude --wake-word     react only to sentences that start with "Claude"
+skyclaude --text "..."    one request, then exit
+skyclaude --dry-run       plan only, no mouse or keyboard
+skyclaude --forget        delete the remembered requests
+skyclaude doctor          check what is missing
+skyclaude bench           measure the speed on this computer
+```
+
+## Settings
+
+Optional, in `~/.config/skyclaude/config.toml`:
+
+```toml
+provider = "claude-code:sonnet"            # or claude-code:opus, claude-code:haiku
+decider = "structured:claude-code:haiku"   # the safety check
+stt = "whisper:mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+wake_word = false                          # true: only sentences that start with "Claude"
+learn = true                               # remember finished requests
+first_step = true                          # click a button that clearly fits before Claude looks
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+    M[Microphone] --> V[Silero: is it speech?<br/>is it my own speakers?] --> W[Whisper, on this computer]
+    W --> I{Simple step?}
+    I -->|yes, in ms| E[Mouse, keyboard, windows]
+    I -->|no| C[Claude, one open conversation]
+    S[Screen as PipeWire video] --> C
+    S --> R[Local rules and reflexes] --> E
+    C -->|one command per line| G[Safety check] --> E
+    E --> S
+```
+
+- `src/skyclaude/sky.py`, `sky_live.py`: the session, the voice listener, the conversation with Claude
+- `src/skyclaude/linux/`: video, input, windows, text reader, the app
+- `src/skyclaude/audio/`: speech detection and recognition
+- `src/skyclaude/safety/`: the gate that each command passes, and the stop key
+
+## Limits
+
+- KDE Plasma 6 on Wayland only. One shared screen at a time.
+- Claude sees single pictures, about one each 0.7 s. Only the local rules react at video speed.
+- The quick local steps know English only.
+- Each request uses your Claude plan. An open microphone uses more of it than typed requests.
+- `type` expects a US-style keyboard layout; other characters go through the clipboard.
+
+## Development
+
+```bash
+uv pip install --python .venv/bin/python -e ".[eyes,dev]"
+.venv/bin/python -m pytest
+```
+
+`scripts/test-desktop/` runs SkyClaude on a private, invisible KDE desktop. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## Credits
+
+SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code).
+
+Also used: [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Model2Vec](https://github.com/MinishLab/model2vec), [Tesseract](https://github.com/tesseract-ocr/tesseract).
+
+## License
+
+[MIT](LICENSE)

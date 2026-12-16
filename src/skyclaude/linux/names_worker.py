@@ -1,0 +1,126 @@
+"""Names and places of buttons from the accessibility tree (AT-SPI). Runs in the
+system Python (python3-gi, gir1.2-atspi-2.0).
+
+stdin, JSON lines: {"n": id, "pid": P, "title": "...", "client": [x, y, w, h], "buffer": [x, y, w, h]}.
+stdout: {"ready": 1}, {"n": id, "items": [[role, name, x, y, w, h], ...], "ms": M}; desktop coordinates.
+
+Applications know only the place inside their own window. KWin knows where the
+window is. A window is used only if its size fits exactly one KWin window;
+kwin-mcp (MIT, github.com/isac322/kwin-mcp) showed that this is the safe way.
+Contents of text fields are never read, only names.
+"""
+import json
+import os
+import sys
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+gi.require_version("Gio", "2.0")
+from gi.repository import Atspi, Gio, GLib  # noqa: E402
+
+ROLES = {"push button", "button", "toggle button", "check box", "radio button", "list item", "menu item", "check menu item", "radio menu item",
+         "menu", "page tab", "link", "tree item", "combo box", "entry", "push button menu", "switch", "icon", "table cell"}
+LIMIT_S = 0.4
+MAX_ITEMS, MAX_CHILDREN, MAX_DEPTH = 400, 200, 40
+
+
+def status(value=None):
+    """Read or set the switch that lets applications show their tree."""
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    args = ("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties")
+    if value is None:
+        r = bus.call_sync(*args, "Get", GLib.Variant("(ss)", ("org.a11y.Status", "IsEnabled")), None, 0, 1000, None)
+        return bool(r.unpack()[0])
+    bus.call_sync(*args, "Set", GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", value))), None, 0, 1000, None)
+
+
+def walk(node, out, end, depth=0):
+    if depth > MAX_DEPTH or len(out) >= MAX_ITEMS or time.monotonic() > end:
+        return
+    try:
+        if depth and not node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return
+        role, name = node.get_role_name(), (node.get_name() or "").strip()
+        if role in ROLES and name and node.get_state_set().contains(Atspi.StateType.ENABLED):
+            e = node.get_extents(Atspi.CoordType.WINDOW)
+            if e.width > 3 and e.height > 3:
+                out.append([role, " ".join(name.split())[:80], e.x, e.y, e.width, e.height])
+        if role in {"table", "tree table", "terminal", "document text"}:
+            return  # can have thousands of cells
+        for i in range(min(node.get_child_count(), MAX_CHILDREN)):
+            child = node.get_child_at_index(i)
+            if child is not None:
+                walk(child, out, end, depth + 1)
+    except GLib.Error:
+        return  # it went away
+
+
+def top(msg):
+    """(node of this window, its place on the desktop) or None."""
+    desktop, fits = Atspi.get_desktop(0), []
+    for i in range(desktop.get_child_count()):
+        try:
+            app = desktop.get_child_at_index(i)
+            if app is None or app.get_process_id() != msg["pid"]:
+                continue
+            for k in range(app.get_child_count()):
+                node = app.get_child_at_index(k)
+                if node is None or not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                    continue
+                e = node.get_extents(Atspi.CoordType.WINDOW)
+                for x, y, w, h in (msg["client"], msg["buffer"]):
+                    if abs(e.width - w) <= 2 and abs(e.height - h) <= 2:
+                        fits.append((node, x - e.x, y - e.y))
+                        break
+        except GLib.Error:
+            continue
+    if len(fits) > 1:
+        fits = [f for f in fits if (f[0].get_name() or "") == msg["title"]]
+    return fits[0] if len(fits) == 1 else None
+
+
+def read(msg):
+    began = time.monotonic()
+    out, found = [], top(msg)
+    if found is not None:
+        node, dx, dy = found
+        walk(node, out, began + LIMIT_S)
+        x0, y0, w0, h0 = msg["client"]
+        out = [[r, n, x + dx, y + dy, w, h] for r, n, x, y, w, h in out
+               if x0 <= x + dx + w / 2 < x0 + w0 and y0 <= y + dy + h / 2 < y0 + h0]
+    return {"n": msg["n"], "items": out, "ms": round((time.monotonic() - began) * 1000)}
+
+
+def main():
+    Atspi.init()
+    Atspi.set_timeout(250, 500)  # an application that hangs must not hang us
+    was = True
+    try:
+        was = status()
+        if not was:
+            status(True)
+    except GLib.Error:
+        pass
+    try:
+        os.write(1, b'{"ready": 1}\n')
+        for line in sys.stdin:
+            msg = json.loads(line)
+            try:
+                reply = read(msg)
+            except Exception as exc:
+                reply = {"n": msg["n"], "items": [], "error": str(exc)[:200]}
+            os.write(1, json.dumps(reply).encode() + b"\n")
+    except BrokenPipeError:
+        pass
+    finally:
+        if not was:
+            try:
+                status(False)  # as you had it
+            except GLib.Error:
+                pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,34 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Secrets and personal data: never commit these
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.token
+credentials*.json
+skyclaude.toml
+learned.json
+
+# What SkyClaude records on your computer
+runs/
+*.sqlite
+*.jsonl
+*.wav
+*.log
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store
+*~
+*.swp
+.scratch/

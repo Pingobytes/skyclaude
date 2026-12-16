@@ -1,0 +1,429 @@
+"""The SkyClaude app: a round button in the corner, and a window behind it. Runs in
+the system Python (PySide6). The button is gray when the microphone is off, red
+when it listens and blue while Claude works. A click switches the microphone.
+
+usage: app.py COMMAND [ARGS...]   the command that starts SkyClaude. It gets typed
+requests on stdin and reports on stdout; lines with @ are for this window.
+"""
+import fcntl
+import os
+import re
+import signal
+import sys
+from pathlib import Path
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+LOCK = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "skyclaude-app.lock"
+RESULT = re.compile(r"^(done|unverified|timeout|error|stopped by the user): ?(.*)")
+FIRST = "Type what SkyClaude must do, for example: open a browser"
+SAY = "Just say what you want, or type it here."
+CONFIG = Path.home() / ".config/skyclaude"
+MIC_OFF = CONFIG / "microphone-off"  # exists if you switched the microphone off
+PLACE = CONFIG / "button-place"  # where you dragged the button
+GRAY, RED, BLUE = "#7d8590", "#e5383b", "#1f6feb"
+SIZE = 60
+PLATFORM = os.environ.get("QT_QPA_PLATFORM")
+
+
+class Button(QtWidgets.QWidget):
+    """Always on top, and it never takes the keyboard. No animation: a moving
+    picture would look like a change on the screen."""
+
+    clicked = QtCore.Signal()
+    menu = QtCore.Signal(QtCore.QPoint)
+    moved = QtCore.Signal()
+
+    def __init__(self):
+        kind = QtCore.Qt.WindowType
+        super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
+                         | kind.X11BypassWindowManagerHint)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setFixedSize(SIZE, SIZE)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.color, self.voice, self.waiting, self.grip = GRAY, False, True, None
+        self.setAccessibleName("SkyClaude")
+
+    def look(self, color, voice=False, waiting=False):
+        if (color, voice, waiting) != (self.color, self.voice, self.waiting):
+            self.color, self.voice, self.waiting = color, voice, waiting
+            self.update()
+
+    def place(self):
+        screen = QtGui.QGuiApplication.primaryScreen().availableGeometry()
+        spot = QtCore.QPoint(screen.right() - SIZE - 20, screen.bottom() - SIZE - 20)
+        try:
+            x, y = map(int, PLACE.read_text().split())
+            if any(s.geometry().contains(x + SIZE // 2, y + SIZE // 2) for s in QtGui.QGuiApplication.screens()):
+                spot = QtCore.QPoint(x, y)
+        except (OSError, ValueError):
+            pass
+        self.move(spot)
+
+    def paintEvent(self, _ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        c = SIZE / 2
+        p.setPen(QtGui.QPen(QtGui.QColor("white"), 5 if self.voice else 2))  # a thick ring: it hears you now
+        p.setBrush(QtGui.QColor(self.color))
+        p.drawEllipse(QtCore.QPointF(c, c), c - 4, c - 4)
+        pen = QtGui.QPen(QtGui.QColor("white"), 2.6)
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        if self.waiting or self.color == BLUE:  # three dots: it works
+            p.setPen(QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor("white"))
+            for dx in (-10, 0, 10):
+                p.drawEllipse(QtCore.QPointF(c + dx, c), 3.2, 3.2)
+            return
+        p.setBrush(QtGui.QColor("white"))
+        p.drawRoundedRect(QtCore.QRectF(c - 4.5, c - 14, 9, 17), 4.5, 4.5)
+        p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        p.drawArc(QtCore.QRectF(c - 9.5, c - 10, 19, 18), 180 * 16, 180 * 16)
+        p.drawLine(QtCore.QPointF(c, c + 8.5), QtCore.QPointF(c, c + 13))
+        if self.color == GRAY:
+            p.drawLine(QtCore.QPointF(c - 12, c - 12), QtCore.QPointF(c + 12, c + 12))
+
+    def mousePressEvent(self, ev):
+        if ev.button() == QtCore.Qt.MouseButton.LeftButton:
+            self.grip = (ev.globalPosition().toPoint(), self.pos(), False)
+
+    def mouseMoveEvent(self, ev):
+        if self.grip is None:
+            return
+        start, at, dragged = self.grip
+        by = ev.globalPosition().toPoint() - start
+        if dragged or by.manhattanLength() > 10:
+            self.grip = (start, at, True)
+            self.move(at + by)
+
+    def mouseReleaseEvent(self, ev):
+        if ev.button() == QtCore.Qt.MouseButton.RightButton:
+            return self.menu.emit(ev.globalPosition().toPoint())
+        grip, self.grip = self.grip, None
+        if grip is None:
+            return
+        if not grip[2]:
+            return self.clicked.emit()
+        try:
+            CONFIG.mkdir(parents=True, exist_ok=True)
+            PLACE.write_text(f"{self.x()} {self.y()}")
+        except OSError:
+            pass
+        self.moved.emit()
+
+
+class Bubble(QtWidgets.QWidget):
+    """A short message next to the button. Clicks go through it."""
+
+    EDGE, WIDTH = 14, 380
+    FLAGS = QtCore.Qt.TextFlag.TextWordWrap | QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
+
+    def __init__(self, button):
+        kind = QtCore.Qt.WindowType
+        super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
+                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint)
+        self.at, self.text = button, ""
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.timer = QtCore.QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self.clear)
+
+    def clear(self):
+        """Only empty: KWin keeps a window out of the pictures for Claude only until it closes."""
+        self.text = ""
+        self.update()
+
+    def say(self, text, seconds=5.0):
+        self.text = text if len(text) < 260 else text[:257] + "…"
+        room = QtCore.QRect(0, 0, self.WIDTH - 2 * self.EDGE, 1000)
+        need = self.fontMetrics().boundingRect(room, int(self.FLAGS), self.text)
+        self.setFixedSize(need.width() + 2 * self.EDGE + 4, need.height() + 22)
+        b = self.at.geometry()
+        screen = (QtGui.QGuiApplication.screenAt(b.center()) or QtGui.QGuiApplication.primaryScreen()).geometry()
+        x = b.left() - self.width() - 10 if b.left() - self.width() - 10 > screen.left() else b.right() + 10
+        self.move(x, max(screen.top() + 4, min(b.center().y() - self.height() // 2, screen.bottom() - self.height() - 4)))
+        self.show()
+        self.update()
+        self.timer.start(int(seconds * 1000))
+
+    def paintEvent(self, _ev):
+        if not self.text:
+            return
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor("#1c2128"))
+        p.drawRoundedRect(self.rect(), 12, 12)
+        p.setPen(QtGui.QColor("white"))
+        p.drawText(self.rect().adjusted(self.EDGE, 0, -self.EDGE, 0), int(self.FLAGS), self.text)
+
+
+class App(QtWidgets.QWidget):
+    def __init__(self, command):
+        super().__init__()
+        self.command, self.ready, self.closing, self.voice, self.last_error = command, False, False, False, ""
+        self.busy = self.hearing = False
+        self.orb = Button()
+        self.bubble = Bubble(self.orb)
+        self.orb.clicked.connect(self.tapped)
+        self.orb.menu.connect(self.show_menu)
+        self.orb.moved.connect(self.tell_place)
+        self.orb.place()
+        self.setWindowTitle("SkyClaude")
+        self.setMinimumWidth(460)
+        rows = QtWidgets.QVBoxLayout(self)
+        self.status = QtWidgets.QLabel(wordWrap=True)
+        font = self.status.font()
+        font.setPointSizeF(font.pointSizeF() * 1.15)
+        self.status.setFont(font)
+        self.status.setMinimumHeight(44)
+        rows.addWidget(self.status)
+        self.ear = QtWidgets.QLabel(wordWrap=True)  # what the microphone hears now
+        self.ear.setMinimumHeight(22)
+        rows.addWidget(self.ear)
+        line = QtWidgets.QHBoxLayout()
+        rows.addLayout(line)
+        self.text = QtWidgets.QLineEdit(placeholderText=FIRST, clearButtonEnabled=True)
+        self.text.returnPressed.connect(self.send)
+        line.addWidget(self.text, 1)
+        self.go = self.button("Send", "document-send", self.send)
+        line.addWidget(self.go)
+        line = QtWidgets.QHBoxLayout()
+        rows.addLayout(line)
+        self.mic = self.button("Microphone", "audio-input-microphone", self.talk)
+        self.mic.setCheckable(True)
+        self.halt = self.button("Stop", "media-playback-stop", lambda: self.say("stop"))
+        self.more = self.button("Details", "view-list-text", lambda: self.show_log(self.more.isChecked()))
+        self.more.setCheckable(True)
+        for b in (self.mic, self.halt):
+            line.addWidget(b)
+        line.addStretch(1)
+        line.addWidget(self.more)
+        self.log = QtWidgets.QPlainTextEdit(readOnly=True, maximumBlockCount=500, visible=False)
+        self.log.setMinimumHeight(220)
+        rows.addWidget(self.log, 1)
+        hint = QtWidgets.QLabel("Press Esc two times to stop everything. If you close this window, SkyClaude stays on: right-click the round button to quit.")
+        hint.setEnabled(False)
+        rows.addWidget(hint)
+        self.child = QtCore.QProcess(self)
+        self.child.setProcessChannelMode(QtCore.QProcess.ProcessChannelMode.MergedChannels)
+        self.child.readyReadStandardOutput.connect(self.read)
+        self.child.finished.connect(self.ended)
+        self.orb.show()
+        self.start()
+
+    # ------------------------------------------------------------ round button
+    def paint(self):
+        running = self.child.state() != QtCore.QProcess.ProcessState.NotRunning
+        self.orb.look(BLUE if self.busy else RED if self.voice else GRAY, self.hearing and self.voice, running and not self.ready)
+
+    def tapped(self):
+        if self.child.state() == QtCore.QProcess.ProcessState.NotRunning:
+            return self.start()
+        if self.ready:
+            self.mic.setChecked(not self.mic.isChecked())
+            self.talk()
+
+    def show_menu(self, at):
+        menu = QtWidgets.QMenu()
+        menu.addAction("Open the window", self.open_window)
+        if self.busy:
+            menu.addAction("Stop this task", lambda: self.say("stop"))
+        menu.addAction("Quit SkyClaude", self.quit)
+        menu.exec(at)
+
+    def tell_place(self):
+        c = self.orb.geometry().center()
+        self.say(f"@button {c.x()} {c.y()} {SIZE}")
+
+    def open_window(self):
+        area = (self.orb.screen() or QtGui.QGuiApplication.primaryScreen()).availableGeometry()
+        self.adjustSize()
+        self.move(area.right() - self.width() - 24, area.bottom() - self.height() - SIZE - 70)
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit(self):
+        self.closing = True
+        for w in (self, self.orb, self.bubble):
+            w.hide()
+        if self.child.state() != QtCore.QProcess.ProcessState.NotRunning:
+            os.kill(self.child.processId(), signal.SIGINT)
+            if not self.child.waitForFinished(4000):
+                self.child.kill()
+                self.child.waitForFinished(1000)
+        QtWidgets.QApplication.quit()
+
+    # ------------------------------------------------------------------ window
+    def button(self, text, icon, action):
+        b = QtWidgets.QPushButton(QtGui.QIcon.fromTheme(icon), text)
+        b.setAutoDefault(False)
+        b.clicked.connect(lambda *_: action())
+        return b
+
+    def start(self):
+        env = QtCore.QProcessEnvironment.systemEnvironment()
+        env.insert("SKYCLAUDE_APP", str(os.getpid()))
+        env.insert("PYTHONUNBUFFERED", "1")
+        # The apps that SkyClaude starts must not get the platform of this window.
+        env.remove("QT_QPA_PLATFORM")
+        if PLATFORM is not None:
+            env.insert("QT_QPA_PLATFORM", PLATFORM)
+        env.insert("PATH", f"{Path.home()}/.local/bin:{env.value('PATH')}")
+        self.child.setProcessEnvironment(env)
+        self.ready, self.last_error = False, ""
+        self.enable()
+        self.status.setText("Starting… If KDE asks, choose the screen to share.")
+        self.ear.setText("")
+        self.bubble.say("SkyClaude starts… If KDE asks, choose the screen to share.", 8)
+        self.child.start(self.command[0], [*self.command[1:], *([] if MIC_OFF.exists() else ["--listen"])])
+        self.paint()
+
+    def enable(self):
+        for w in (self.text, self.mic, self.halt):
+            w.setEnabled(self.ready)
+        running = self.child.state() != QtCore.QProcess.ProcessState.NotRunning
+        self.go.setEnabled(self.ready or not running)
+        self.go.setText("Send" if self.ready or running else "Start again")
+
+    def say(self, line):
+        self.child.write(line.encode() + b"\n")
+
+    def send(self):
+        if self.child.state() == QtCore.QProcess.ProcessState.NotRunning:
+            return self.start()
+        text = " ".join(self.text.text().split())
+        if text and self.ready:
+            self.text.clear()
+            self.status.setText(f"Working: {text}")
+            self.say(text)
+
+    def talk(self):
+        self.hearing = False
+        self.bubble.say("The microphone starts…" if self.mic.isChecked() else "The microphone is off.", 3)
+        try:
+            MIC_OFF.parent.mkdir(parents=True, exist_ok=True)
+            MIC_OFF.unlink(missing_ok=True) if self.mic.isChecked() else MIC_OFF.touch()
+        except OSError:
+            pass  # only the memory for the next start
+        self.status.setText("Starting the microphone…" if self.mic.isChecked() else "The microphone is off.")
+        self.say("@voice on" if self.mic.isChecked() else "@voice off")
+
+    def show_log(self, on):
+        self.log.setVisible(on)
+        if not on:
+            QtCore.QTimer.singleShot(0, self.adjustSize)
+
+    def read(self):
+        while self.child.canReadLine():
+            line = bytes(self.child.readLine()).decode(errors="replace").rstrip()
+            if line.startswith("@voice "):
+                self.voice, self.hearing = line.endswith("on"), False
+                self.paint()
+                self.mic.setChecked(self.voice)
+                self.mic.setText("Microphone is on" if self.voice else "Microphone")
+                self.ear.setText("🎤 Listening" if self.voice else "")
+                if self.voice:
+                    self.status.setText("Ready. " + SAY)
+                    self.bubble.say("I listen. Just say what you want.", 4)
+                continue
+            if line.startswith("@busy "):
+                self.busy = line.endswith("on")
+                self.paint()
+                continue
+            if line == "@aside":  # SkyClaude clicks something that is under the button
+                if self.orb.x() > -5000:
+                    back = self.orb.pos()
+                    self.orb.move(-9000, -9000)
+                    QtCore.QTimer.singleShot(1200, lambda: self.orb.move(back))
+                self.bubble.clear()
+                continue
+            if line.startswith("@ear "):
+                self.heard(*(line[5:].split(" ", 1) + [""])[:2])
+                continue
+            self.log.appendPlainText(line)
+            said = re.sub(r"^\[ *[\d.]+\] ", "", line)
+            if said.startswith("ready in"):
+                self.ready = True
+                self.enable()
+                self.paint()
+                self.tell_place()
+                self.status.setText("Ready. " + FIRST + "." if MIC_OFF.exists() else "Almost ready. The microphone starts…")
+                if MIC_OFF.exists():
+                    self.bubble.say("SkyClaude is ready. The microphone is off: click the button to talk.", 5)
+                self.text.setFocus()
+            elif said.startswith("heard: "):
+                self.status.setText(said)
+                self.bubble.say(said[7:], 4)
+            elif said.startswith("stopped the task"):
+                self.status.setText("Stopped. Ready for the next request.")
+                self.bubble.say("Stopped.", 3)
+            elif said.startswith('say: "'):
+                self.bubble.say(said[6:-1], 10)
+            elif m := RESULT.match(said):
+                self.last_error = m[2] if m[1] == "error" else ""
+                self.status.setText({"done": "✓ ", "error": "Error: ", "unverified": "Not sure that it worked: ", "timeout": "Took too long. ",
+                                     "stopped by the user": "Stopped. "}[m[1]] + m[2])
+                self.bubble.say(self.status.text(), 12 if self.last_error else 7)
+            elif said.startswith("instant: "):
+                what, _, how = said[9:].partition("  ")
+                self.status.setText(f"That did not work at once, Claude tries it: {what}" if how.startswith("failed") else f"✓ {what}")
+
+    def heard(self, what, text):
+        self.hearing = what in ("hearing", "words")
+        self.paint()
+        if what == "words" and not self.busy:
+            self.bubble.say(text, 3)
+        elif what == "ignored":
+            self.bubble.clear()
+        self.ear.setText({
+            "hearing": "🎤 I hear you…", "words": f"🎤 “{text}”", "nothing": "🎤 Listening", "name": "🎤 Yes? Say what I must do.",
+            "ignored": f"🎤 No request: “{text}”"}.get(what, ""))
+
+    def ended(self, *_):
+        self.read()
+        if self.closing:
+            return
+        self.ready = self.voice = self.busy = self.hearing = False
+        self.ear.setText("")
+        self.mic.setText("Microphone")
+        self.mic.setChecked(False)
+        self.enable()
+        self.status.setText(f"SkyClaude could not go on: {self.last_error}" if self.last_error else "SkyClaude is off. Click “Start again”.")
+        self.go.setFocus()
+        self.paint()
+        self.bubble.say(self.status.text() if self.last_error else "SkyClaude is off. Click the button to start it.", 12)
+
+
+def main():
+    lock = open(LOCK, "a+")  # held until this process ends
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:  # a second click on the icon: show the window that is open
+        lock.seek(0)
+        os.kill(int(lock.read().strip()), signal.SIGUSR1)
+        return
+    lock.truncate(0)
+    lock.write(str(os.getpid()))
+    lock.flush()
+    fcntl.fcntl(lock, fcntl.F_SETFD, fcntl.FD_CLOEXEC)
+    if os.environ.get("DISPLAY"):  # a Wayland window cannot stay on top or choose its place; KWin shows X11 windows, too
+        os.environ["QT_QPA_PLATFORM"] = "xcb;wayland"
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setQuitOnLastWindowClosed(False)
+    app.setDesktopFileName("skyclaude")
+    app.setWindowIcon(QtGui.QIcon(str(Path(__file__).with_name("skyclaude.svg"))))
+    window = App(sys.argv[1:])
+    signal.signal(signal.SIGTERM, lambda *_: window.quit())
+    signal.signal(signal.SIGINT, lambda *_: window.quit())
+    signal.signal(signal.SIGUSR1, lambda *_: window.open_window())
+    beat = QtCore.QTimer(interval=300)  # lets Python see signals
+    beat.timeout.connect(lambda: None)
+    beat.start()
+    app.exec()
+
+
+main()
