@@ -103,6 +103,8 @@ The round button in the corner:
 - **Reflexes.** "Close every pop-up with Later" becomes a local rule that reacts in about 0.1 s.
 - **Memory.** A finished request runs from memory the next time, and Claude only checks the result. It also knows the request with other words in it: after "search for cats in Spotify" it can do "look for the Beatles in Spotify".
 - **It checks its own result.** Your computer compares what the program says before and after the last step. If there is clear proof (a new "Saved.", "Add to cart" became "In cart", exactly the archived rows are gone), the task ends at once. If there is an error text, an open question or no proof, Claude looks again. Before it presses "Send", it also checks that the typed text, the switches and the options are really in the form. This works in programs that give their texts to screen readers, on Linux only; on Windows, Claude looks as before.
+- **Long web pages.** Claude also gets the part of the page that is below or above the picture, as text, and can press a button there without scrolling. The page then moves to that button, so that you see it. Linux only.
+- **You see what it does.** A small blue pointer glides to each click and leaves a ring. Your own mouse pointer stays where you had it, and no click waits for the picture of the pointer.
 - **Your rules.** Text in `~/.config/skyclaude/skyclaude.md` goes into every request, for example "Use Thunderbird for email".
 
 ## Safety and privacy
@@ -117,7 +119,7 @@ The round button in the corner:
 
 Commands such as `sudo`, `rm -rf` and `Remove-Item -Recurse` always ask. This check is a model and **can be wrong**. Do not leave SkyClaude alone with accounts or files that you cannot lose.
 
-**What leaves your computer.** While Claude works on a request, pictures of the shared screen and your words go to Anthropic through Claude Code. With the open microphone this includes every sentence that is not dropped here, so switch the microphone off for private talks, or use the wake word. Speech recognition runs on this computer. Sound is never sent or saved.
+**What leaves your computer.** While Claude works on a request, pictures of the shared screen, your words, and from the active window the names of its buttons and (on Linux) the text of a web page outside the picture go to Anthropic through Claude Code. With the open microphone this includes every sentence that is not dropped here, so switch the microphone off for private talks, or use the wake word. Speech recognition runs on this computer. Sound is never sent or saved.
 
 **What stays on your computer.** `~/.skyclaude/runs` has logs of the requests, the steps and window titles. `~/.skyclaude/learned.json` has the remembered steps (`skyclaude --forget` deletes them). `~/.skyclaude/safe.json` has fingerprints of buttons that the safety check found harmless, without names; `--forget` deletes them, too. To check that its own text arrived, SkyClaude compares it with the text fields of the window on your computer; what else stands there is not passed on, and password fields are not touched. There is no telemetry.
 
@@ -192,7 +194,7 @@ uv pip install --python .venv/bin/python -e ".[eyes,dev]"
 
 ## Credits
 
-SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code).
+SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code). Two ideas come from other open projects of this kind, again with own code: to read the whole page and press its buttons directly ([opensky](https://github.com/Abhishek764/opensky), [swoop](https://github.com/kareem-g/swoop), [paraglide](https://github.com/priyanshusaini105/paraglide)), and the pointer that glides to each click ([joyride](https://github.com/fundotinc/joyride), [localdive](https://github.com/EschatiaLabs/localdive)).
 
 Also used: [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Model2Vec](https://github.com/MinishLab/model2vec), [Tesseract](https://github.com/tesseract-ocr/tesseract).
 

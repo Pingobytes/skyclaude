@@ -434,3 +434,20 @@ def test_sound_of_the_speakers_is_no_request():
     assert from_speakers(heard, video, 60) is True
     assert from_speakers(person, video, 60) is False
     assert from_speakers(person, silence, 60) is False and from_speakers(heard, video, 10) is None
+
+
+def test_the_pointer_is_told_after_the_click(tmp_path, monkeypatch, capsys):
+    """Each click, of any kind, and never before it is done."""
+    from skyclaude.act.events import OSEvent
+
+    monkeypatch.setenv("SKYCLAUDE_APP", "1")
+    order = []
+    backend = SimpleNamespace(click_at=lambda x, y, pause=0: order.append(capsys.readouterr().out), post=lambda ev: None)
+    sky.show_clicks(backend)
+    backend.click_at(10.4, 20)
+    assert order == [""] and capsys.readouterr().out == "@at 10 20\n"
+    time.sleep(0.04)
+    backend.post(OSEvent("mouse_move", 5, 6))
+    assert capsys.readouterr().out == ""
+    backend.post(OSEvent("mouse_down", None, None, button="right"))
+    assert capsys.readouterr().out == "@at 5 6\n"

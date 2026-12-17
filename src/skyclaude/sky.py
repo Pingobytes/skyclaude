@@ -125,7 +125,7 @@ def invented(text: str, seconds: float) -> bool:
 
 def enable_commands() -> None:
     commands.sky_enabled = True
-    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set"})
+    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set", "pick"})
 
 
 def user_rules(path: Path = RULES) -> str:
@@ -232,7 +232,7 @@ class SkyGate(SafetyGate):
             return self.mode != "off" and "texts" in cmd.args
         if cmd.verb == "window" and cmd.args["action"] == "close":
             return False  # the program itself asks about work that is not saved
-        if cmd.verb in {"when", "chase", "choose", "set"}:
+        if cmd.verb in {"when", "chase", "choose", "set", "pick"}:
             return self.mode != "off"
         if cmd.verb == "open" and "target" not in cmd.args and "app" not in cmd.args:
             # A full address written by the model could carry data out.
@@ -252,6 +252,31 @@ async def notify(text: str) -> None:
                                              stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
 
 
+def show_clicks(backend) -> None:
+    """Tell the window where a click was, so that a pointer glides there. After the click: it costs the click nothing."""
+    click, post, at, told = backend.click_at, backend.post, [0.0, 0.0], [0.0]
+
+    def tell(x: float, y: float) -> None:
+        if time.monotonic() - told[0] > 0.03:  # a chase clicks very often
+            told[0] = time.monotonic()
+            sys.stdout.write(f"@at {x:.0f} {y:.0f}\n")
+            sys.stdout.flush()
+
+    def click_at(x: float, y: float, *more) -> None:
+        click(x, y, *more)
+        tell(x, y)
+
+    def post_event(ev):
+        done = post(ev)
+        if ev.x is not None:
+            at[:] = [ev.x, ev.y]
+        if ev.kind == "mouse_down":
+            tell(*at)
+        return done
+
+    backend.click_at, backend.post = click_at, post_event
+
+
 class SkyExecutor(Executor):
     def __init__(self, backend, clock, killswitch, live, video, index: apps.AppIndex):
         super().__init__(backend, clock, killswitch, live=live)
@@ -261,6 +286,8 @@ class SkyExecutor(Executor):
         self.chase_clicks = 0
         self.opened: tuple[float, str] | None = None  # started, and nothing seen of it yet
         self.last_action: tuple[float, float] | None = None
+        if os.environ.get("SKYCLAUDE_APP") and live:
+            show_clicks(backend)
 
     async def execute(self, cmd: Command, frame) -> ExecResult:
         began = time.monotonic()
@@ -612,6 +639,12 @@ class SkyExecutor(Executor):
                 raise RuntimeError(f"{name!r} did not change" if clicked else f"{len(hits)} switches or check boxes with the name {name!r}")
             while self.video.changed_at == mark and time.monotonic() < now + 0.05:
                 await asyncio.sleep(0.004)
+
+    async def _pick(self, cmd: Command, frame) -> None:
+        if self.names is None or not cmd.args.get("window"):
+            raise RuntimeError("this number is not in the list; scroll and use click X Y")
+        if self.live and (why := await asyncio.to_thread(self.names.press, cmd.args["window"], cmd.args["n"], cmd.args["text"])):
+            raise RuntimeError(f"{why}; scroll and use click X Y")
 
     hurry = False  # the next step waits for its own target, or the result is checked another way
 
@@ -1311,6 +1344,8 @@ class Listener:
                     continue  # nobody sits at this computer
                 if ev.kind == "start":
                     tell("hearing")
+                    if (ready := getattr(getattr(self.s, "brain", None), "_read_names", None)) is not None:
+                        ready()  # the buttons are known before you finish the sentence
                     if self.late is not None:  # the rest of the unfinished sentence
                         self.late.cancel()
                         self.late = None

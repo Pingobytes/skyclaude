@@ -8,15 +8,20 @@ state: "on" or "off" for a check box and the like, the selected option for a dro
 texts: labels and other fixed text of the window. typed: the question can have "typed": [text, ...], what SkyClaude
 typed itself; the answer is only whether it stands in a text field now.
 
+hidden: the part of a web page that is not on the screen, in rows: [[[text], [text, id, role, state], ...], ...];
+{"n": id, "press": id} presses one of these buttons, {"n": id, "ok": true} or {"n": id, "error": "..."}.
+
 Applications know only the place inside their own window. KWin knows where the
 window is. A window is used only if its size fits exactly one KWin window;
 kwin-mcp (MIT, github.com/isac322/kwin-mcp) showed that this is the safe way.
 Contents of text fields are never passed on.
 """
+import itertools
 import json
 import os
 import sys
 import time
+from collections import OrderedDict
 
 import gi
 
@@ -29,7 +34,9 @@ ROLES = {"push button", "button", "toggle button", "check box", "radio button", 
 STATES = {"check box", "switch", "toggle button", "radio button", "check menu item", "radio menu item"}
 FIXED = {"static", "label", "heading", "status bar"}  # text that the program shows
 LIMIT_S = 0.4
+FAR_S = 0.12  # for the part of a web page that is not in the window
 BROWSER_WAKES_S = 0.35
+MAX_HIDDEN, KEPT = 240, 3000
 MAX_ITEMS, MAX_TEXTS, MAX_CHILDREN, MAX_DEPTH = 400, 200, 200, 40
 
 
@@ -59,7 +66,11 @@ def chosen(node):
 class Page:
     """What the window shows besides its buttons."""
 
-    def __init__(self, typed=()):
+    def __init__(self, typed=(), far=False):
+        self.web = False  # there is a web page, and it has content
+        self.later = [] if far else None  # parts of a web page outside the window; None: not asked
+        self.far = []  # their texts
+        self.hidden = []  # (node, role, name, x, y, w, h, state) in a web page, maybe outside the window
         self.texts, self.dialogs, self.fields, self.typed = [], 0, 0, {t: False for t in typed}
 
     def field(self, node, role):
@@ -74,29 +85,35 @@ class Page:
             self.typed[t] = self.typed[t] or " ".join(t.split()) in " ".join(has.split())
 
 
-def walk(node, out, end, page, depth=0, web=False, inside=False):
+def walk(node, out, end, page, depth=0, web=False, inside=False, far=False):
     if depth > MAX_DEPTH or len(out) >= MAX_ITEMS or time.monotonic() > end:
         return
     try:
         states = node.get_state_set()
-        if depth and not states.contains(Atspi.StateType.SHOWING):
+        showing = states.contains(Atspi.StateType.SHOWING)
+        if depth and not showing and not far:
+            if web and page.later is not None:
+                page.later.append((node, depth, inside))  # after everything that you can see
             return
-        if states.contains(Atspi.StateType.FOCUSED) and focus[0] != "text":  # Kate also reports a menu button
+        if not far and states.contains(Atspi.StateType.FOCUSED) and focus[0] != "text":  # Kate also reports a menu button
             focus[0] = "text" if states.contains(Atspi.StateType.EDITABLE) or node.get_role_name() == "terminal" else node.get_role_name()
         role, name = node.get_role_name(), (node.get_name() or "").strip()
         if states.contains(Atspi.StateType.EDITABLE) and not inside:
             inside = True  # what stands in a field is no text of the program
-            if node.get_text_iface() is not None:
+            if not far and node.get_text_iface() is not None:
                 page.field(node, role)
-        if role in {"dialog", "alert"}:
+        if role in {"dialog", "alert"} and not far:
             page.dialogs += 1
-        if role in FIXED and name and not inside and len(page.texts) < MAX_TEXTS:
+        if role in FIXED and name and not inside and len(page.far if far else page.texts) < MAX_TEXTS:
             e = node.get_extents(Atspi.CoordType.WINDOW)
-            if e.width > 3 and e.height > 3 and (not page.texts or page.texts[-1][0] != name[:120]):  # a heading and its text
-                page.texts.append([" ".join(name.split())[:120], e.x, e.y, e.width, e.height])
+            if e.width > 3 and e.height > 3 and (not (texts := page.far if far else page.texts) or texts[-1][0] != name[:120]):  # a heading and its text
+                texts.append([" ".join(name.split())[:120], e.x, e.y, e.width, e.height])
+                if web:
+                    page.hidden.append((node, "", texts[-1][0], e.x, e.y, e.width, e.height, "", showing))
         if role in {"entry", "combo box"} and not name:
             name = (node.get_attributes() or {}).get("placeholder-text", "") or (node.get_description() or "")
         web = web or role == "document web"
+        page.web = page.web or (role == "document web" and node.get_child_count() > 0)
         if role in ROLES and not (web and role == "table cell") and (name or role in {"entry", "combo box"}) and node.get_state_set().contains(Atspi.StateType.ENABLED):
             e = node.get_extents(Atspi.CoordType.WINDOW)
             if e.width > 3 and e.height > 3:
@@ -105,13 +122,28 @@ def walk(node, out, end, page, depth=0, web=False, inside=False):
                     state = "on" if node.get_state_set().contains(Atspi.StateType.CHECKED) else "off"
                 elif role == "combo box" and web:
                     state = chosen(node)
-                out.append([role, " ".join(name.split())[:80], e.x, e.y, e.width, e.height, state])
+                name = " ".join(name.split())[:80]
+                if not far:
+                    out.append([role, name, e.x, e.y, e.width, e.height, state])
+                if web:
+                    page.hidden.append((node, role, name, e.x, e.y, e.width, e.height, state, showing))
         if role in {"tree table", "terminal", "document text"} or (role == "table" and not web):
             return  # can have thousands of cells
+        if role == "combo box" and web:
+            if far:
+                return
+            later, page.later = page.later, None  # the options of a closed list are not a part of the page
+            try:
+                for i in range(min(node.get_child_count(), MAX_CHILDREN)):
+                    if (child := node.get_child_at_index(i)) is not None:
+                        walk(child, out, end, page, depth + 1, web, inside)
+            finally:
+                page.later = later
+            return
         for i in range(min(node.get_child_count(), MAX_CHILDREN)):
             child = node.get_child_at_index(i)
             if child is not None:
-                walk(child, out, end, page, depth + 1, web, inside)
+                walk(child, out, end, page, depth + 1, web, inside, far)
     except GLib.Error:
         return  # it went away
 
@@ -146,22 +178,99 @@ awake = set()  # programs that were asked before
 
 def read(msg):
     began = time.monotonic()
-    out, found, page = [], top(msg), Page(msg.get("typed", ()))
+    out, found, page = [], top(msg), Page(msg.get("typed", ()), msg.get("far", False))
     focus[0] = ""
     if found is not None:
         node, dx, dy = found
         walk(node, out, began + LIMIT_S, page)
-        while not out and msg["pid"] not in awake and time.monotonic() - began < BROWSER_WAKES_S:
+        # A browser builds the list of a new page only after the first question, and before that it has only its own buttons.
+        browser = node.get_toolkit_name() in {"Chromium", "Gecko"}
+        while (not out or browser and not page.web) and (msg["pid"], msg["title"]) not in awake and time.monotonic() - began < BROWSER_WAKES_S:
             time.sleep(0.03)
-            page = Page(msg.get("typed", ()))
+            page = Page(msg.get("typed", ()), msg.get("far", False))
             walk(node, out, began + LIMIT_S, page)
-        awake.add(msg["pid"])
+        awake.add((msg["pid"], msg["title"]))
         x0, y0, w0, h0 = msg["client"]
         out = [[r, n, x + dx, y + dy, w, h, s] for r, n, x, y, w, h, s in out
                if x0 <= x + dx + w / 2 < x0 + w0 and y0 <= y + dy + h / 2 < y0 + h0]
         page.texts = [[t, x + dx, y + dy, w, h] for t, x, y, w, h in page.texts]
+        end = time.monotonic() + FAR_S
+        for far, depth, inside in page.later or ():
+            walk(far, out, end, page, depth, True, inside, True)
+        seen, rest = [], []
+        for h in page.hidden:
+            (seen if h[8] and y0 <= h[4] + dy + h[6] / 2 < y0 + h0 else rest).append(h[:8])
+        hidden = rows(rest)
+        shown = rows(seen, False) if hidden else []  # a table in one piece is easier to compare
+    else:
+        hidden, shown = [], []
     return {"n": msg["n"], "items": out, "focus": focus[0], "texts": page.texts, "dialogs": page.dialogs, "fields": page.fields,
-            "typed": list(page.typed.values()), "ms": round((time.monotonic() - began) * 1000)}
+            "typed": list(page.typed.values()), "hidden": hidden, "shown": shown, "far": [[t, x, y, w, h] for t, x, y, w, h in page.far] if page.later is not None else None, "ms": round((time.monotonic() - began) * 1000)}
+
+
+kept = OrderedDict()  # id -> (node, role, name, the texts of its row)
+ids = {}
+count = itertools.count(1)
+
+
+def rows(found, numbers=True):
+    """Texts and buttons of the same height stand in one row, as on the page."""
+    lines = []
+    for h in sorted(found[:MAX_HIDDEN], key=lambda h: h[4] + h[6] / 2):
+        middle = h[4] + h[6] / 2
+        if lines and middle - lines[-1][0] < 9:
+            lines[-1][1].append(h)
+        else:
+            lines.append((middle, [h]))
+    out = []
+    for _, line in lines:
+        line.sort(key=lambda h: h[3])
+        names, row = [(h[0], h[2]) for h in line if not h[1]][:8], []
+        own = {h[2] for h in line if h[1]}
+        for node, role, name, *_, state in line:
+            if not role:
+                if name not in own:  # the label of a button is also a text
+                    row.append([name])
+                continue
+            if not numbers:
+                row.append([name, 0, role, state])
+                continue
+            n = ids.get(node)
+            if n is None:
+                n = ids[node] = next(count)
+            kept[n] = (node, role, name, names)
+            kept.move_to_end(n)
+            row.append([name, n, role, state])
+        if row:
+            out.append(row)
+    while len(kept) > KEPT:
+        _, (node, *_) = kept.popitem(last=False)
+        ids.pop(node, None)
+    return out
+
+
+def title(node):
+    return " ".join((node.get_name() or "").split())
+
+
+def press(n, called):
+    """Press a button that is not on the screen. Only if it and its row are still the same: lists use their rows again."""
+    if n not in kept:
+        return "this number is not known"
+    node, role, name, row = kept[n]
+    if name != called:
+        return "the list is old"  # this program was started again and counts from 1
+    if node.get_role_name() != role or not node.get_state_set().contains(Atspi.StateType.ENABLED) \
+            or (title(node) and title(node)[:80] != name) or any(title(t)[:120] != was for t, was in row):
+        return "it is another button now"
+    node.scroll_to(Atspi.ScrollType.ANYWHERE)  # you see what happens
+    if role in {"entry", "combo box"}:
+        return "" if node.grab_focus() else "it does not take the keyboard"
+    actions = [(node.get_action_name(i) or "").lower() for i in range(node.get_n_actions())]
+    for good in ("press", "click", "jump", "activate", "toggle", "check", "uncheck", "select", "open"):
+        if good in actions:
+            return "" if node.do_action(actions.index(good)) else "the program refused it"
+    return "it has no press action"
 
 
 def main():
@@ -179,7 +288,11 @@ def main():
         for line in sys.stdin:
             msg = json.loads(line)
             try:
-                reply = read(msg)
+                if "press" in msg:
+                    why = press(msg["press"], msg["name"])
+                    reply = {"n": msg["n"], **({"error": why} if why else {"ok": True})}
+                else:
+                    reply = read(msg)
             except Exception as exc:
                 reply = {"n": msg["n"], "items": [], "error": str(exc)[:200]}
             os.write(1, json.dumps(reply).encode() + b"\n")

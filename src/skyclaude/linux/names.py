@@ -51,6 +51,9 @@ class Seen:
     fields: int = 0
     typed: tuple[bool, ...] = ()  # for each text of the question: does it stand in a field?
     place: str = ""
+    far: tuple[str, ...] | None = None  # texts of a web page outside the picture; None: not read
+    shown: tuple = ()  # its rows in the picture, if there are others: like hidden, id 0
+    hidden: tuple = ()  # rows of a web page outside the picture: ((text,), (name, id, role, state), ...)
 
 
 class Names:
@@ -88,18 +91,18 @@ class Names:
         finally:
             timer.cancel()
 
-    def look(self, typed: tuple[str, ...] = ()) -> Seen | None:
+    def look(self, typed: tuple[str, ...] = (), far: bool = False) -> Seen | None:
         """A new reading with everything that the window shows."""
         with self._lock:
-            self._read(typed)
+            self._read(typed, far)
             return self.seen
 
     def read(self) -> list[Item]:
         """Blocking, 10 to 150 ms. Empty if the application has no tree."""
         with self._lock:
-            return self._read()
+            return self._read(far=True)
 
-    def _read(self, typed: tuple[str, ...] = ()) -> list[Item]:
+    def _read(self, typed: tuple[str, ...] = (), far: bool = False) -> list[Item]:
         if not self._alive():
             self.items, self.window, self.seen = [], "", None
             return []
@@ -111,7 +114,7 @@ class Names:
         self.focus = ""
         began = time.monotonic()
         try:
-            self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}, **({"typed": typed} if typed else {})}).encode() + b"\n")
+            self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}, **({"typed": typed} if typed else {}), **({"far": True} if far else {})}).encode() + b"\n")
             self.proc.stdin.flush()
             msg = self._line(3.0)
         except OSError:
@@ -124,8 +127,23 @@ class Names:
         self.focus = msg.get("focus", "")
         self.window, self.t, self.ms, self.place = win["id"], began, msg.get("ms", 0), f"{win.get('app', '')} {win['title']}"
         self.seen = Seen(win["id"], began, tuple(self.items), tuple(Text(*t) for t in msg.get("texts", ())), msg.get("dialogs", 0),
-                         msg.get("fields", 0), tuple(msg.get("typed", ())), self.place)
+                         msg.get("fields", 0), tuple(msg.get("typed", ())), self.place,
+                         tuple(t[0] for t in msg["far"]) if msg.get("far") is not None else None, *(tuple(tuple(tuple(p) for p in row) for row in msg.get(k, ())) for k in ("shown", "hidden")))
         return self.items
+
+    def press(self, window: str, number: int, name: str) -> str:
+        """Press a button outside the picture. Empty, or why not."""
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None or self.desk.active_id() != window:
+                return "another window is active now"
+            self._n += 1
+            try:
+                self.proc.stdin.write(json.dumps({"n": self._n, "press": number, "name": name}).encode() + b"\n")
+                self.proc.stdin.flush()
+                msg = self._line(3.0)
+            except OSError:
+                msg = None
+            return "the program did not answer" if msg is None else msg.get("error", "")
 
     started = 0.0
 

@@ -126,20 +126,27 @@ class Button(QtWidgets.QWidget):
         self.moved.emit()
 
 
-class Bubble(QtWidgets.QWidget):
+class Overlay(QtWidgets.QWidget):
+    """Always on top; clicks go through it."""
+
+    def __init__(self):
+        kind = QtCore.Qt.WindowType
+        super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
+                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint | kind.NoDropShadowWindowHint)
+        self.setProperty("_KDE_NET_WM_SKIP_SHADOW", True)  # Breeze draws a box around an empty window
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+
+class Bubble(Overlay):
     """A short message next to the button. Clicks go through it."""
 
     EDGE, WIDTH = 14, 380
     FLAGS = QtCore.Qt.TextFlag.TextWordWrap | QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
 
     def __init__(self, button):
-        kind = QtCore.Qt.WindowType
-        super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
-                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint | kind.NoDropShadowWindowHint)
+        super().__init__()
         self.at, self.text = button, ""
-        self.setProperty("_KDE_NET_WM_SKIP_SHADOW", True)  # Breeze draws a box around an empty window
-        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.timer = QtCore.QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.clear)
 
@@ -173,16 +180,75 @@ class Bubble(QtWidgets.QWidget):
         p.drawText(self.rect().adjusted(self.EDGE, 0, -self.EDGE, 0), int(self.FLAGS), self.text)
 
 
-class Marks(QtWidgets.QWidget):
+class Pointer(Overlay):
+    """Shows where SkyClaude clicks: a blue pointer glides there and leaves a ring. Only a
+    picture: the click is already done, it never waits for this."""
+
+    BOX, GLIDE, STAY, FADE = 72, 0.14, 0.75, 0.25  # size (kwin.window_at knows it, too); seconds
+    AWAY = QtCore.QPoint(-9000, -9000)
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(self.BOX, self.BOX)
+        self.move(self.AWAY)
+        self.start = self.end = None
+        self.clock = QtCore.QElapsedTimer()
+        self.timer = QtCore.QTimer(self, interval=8, timerType=QtCore.Qt.TimerType.PreciseTimer)
+        self.timer.timeout.connect(self.step)
+        self.arrow = QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in ((0, 0), (0, 19), (5, 14.5), (8.5, 22), (12, 20.4), (8.7, 13), (15, 13))])
+
+    def go(self, x, y):
+        x, y, _ = Marks.here(x, y)
+        target = QtCore.QPointF(x, y)
+        self.start = self.spot() if self.timer.isActive() else self.end or target  # from where it is now, or was last
+        self.end = target
+        self.clock.start()
+        self.timer.start()
+        self.step()
+        self.show()
+
+    def part(self):
+        """How far it is on its way: fast at first, soft at the end."""
+        return 1 - (1 - min(1.0, self.clock.elapsed() / 1000 / self.GLIDE)) ** 3
+
+    def spot(self):
+        return self.start + (self.end - self.start) * self.part()
+
+    def step(self):
+        if self.clock.elapsed() / 1000 > self.GLIDE + self.STAY + self.FADE:
+            self.timer.stop()  # it stays open (see Bubble.clear), but out of the way
+            return self.move(self.AWAY)
+        at = self.spot().toPoint() - QtCore.QPoint(self.BOX // 2, self.BOX // 2)
+        if at != self.pos():
+            self.move(at)
+        self.update()
+
+    def paintEvent(self, _ev):
+        if not self.timer.isActive():
+            return
+        t = self.clock.elapsed() / 1000 - self.GLIDE
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.translate(self.BOX / 2, self.BOX / 2)
+        if 0 <= t < 0.4:  # the click
+            grow = 1 - (1 - t / 0.4) ** 3
+            color = QtGui.QColor(BLUE)
+            color.setAlphaF(0.9 * (1 - t / 0.4))
+            p.setPen(QtGui.QPen(color, 3))
+            p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QtCore.QPointF(0, 0), 6 + 24 * grow, 6 + 24 * grow)
+        p.setOpacity(max(0.0, min(1.0, 1 - (t - self.STAY) / self.FADE)))
+        p.setPen(QtGui.QPen(QtGui.QColor("white"), 1.8))
+        p.setBrush(QtGui.QColor(BLUE))
+        p.scale(1.4, 1.4)
+        p.drawPolygon(self.arrow)
+
+
+class Marks(Overlay):
     """Numbers on the buttons of the active window, or a grid. Clicks go through it."""
 
     def __init__(self):
-        kind = QtCore.Qt.WindowType
-        super().__init__(None, kind.ToolTip | kind.FramelessWindowHint | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus
-                         | kind.WindowTransparentForInput | kind.X11BypassWindowManagerHint | kind.NoDropShadowWindowHint)
-        self.setProperty("_KDE_NET_WM_SKIP_SHADOW", True)  # Breeze draws a box around an empty window
-        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        super().__init__()
         self.marks = []
         self.timer = QtCore.QTimer(self, singleShot=True, interval=60000)
         self.timer.timeout.connect(self.hide)
@@ -245,6 +311,7 @@ class App(QtWidgets.QWidget):
         self.orb = Button()
         self.bubble = Bubble(self.orb)
         self.marks = Marks()
+        self.pointer = Pointer()
         self.orb.clicked.connect(self.tapped)
         self.orb.menu.connect(self.show_menu)
         self.orb.moved.connect(self.tell_place)
@@ -290,7 +357,8 @@ class App(QtWidgets.QWidget):
         self.child.readyReadStandardOutput.connect(self.read)
         self.child.finished.connect(self.ended)
         self.orb.show()
-        for w in (self.orb, self.bubble, self.marks):
+        self.pointer.show()  # empty; open from the start, so that KWin keeps it out of the pictures, too
+        for w in (self.orb, self.bubble, self.marks, self.pointer):
             keep_out_of_pictures(w)
         self.start()
 
@@ -331,7 +399,7 @@ class App(QtWidgets.QWidget):
 
     def quit(self):
         self.closing = True
-        for w in (self, self.orb, self.bubble, self.marks):
+        for w in (self, self.orb, self.bubble, self.marks, self.pointer):
             w.hide()
         if self.child.state() != QtCore.QProcess.ProcessState.NotRunning:
             if WINDOWS:
@@ -423,6 +491,9 @@ class App(QtWidgets.QWidget):
                 continue
             if line.startswith("@marks "):
                 self.marks.put(json.loads(line[7:]))
+                continue
+            if line.startswith("@at "):  # SkyClaude clicked here
+                self.pointer.go(*map(float, line.split()[1:3]))
                 continue
             if line == "@mic off":  # "stop listening"
                 self.mic.setChecked(False)

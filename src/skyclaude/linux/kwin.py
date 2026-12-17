@@ -198,9 +198,10 @@ def app_window(pid: int, action: str) -> bool:
 
 def window_at(x: float, y: float) -> dict | None:
     """The topmost window at this place, dialogs and notifications too: {id, pid, note,
-    closing: a window above it still fades out, below: ids of the windows under it}."""
+    closing: a window above it still fades out, below: ids of the windows under it}. Our own
+    pointer (app.Pointer, 72 x 72) does not count: it stands on the button that was clicked."""
     found = evaluate(
-        "workspace.stackingOrder.filter(w => !w.minimized && !w.hidden && !w.desktopWindow && "
+        "workspace.stackingOrder.filter(w => !w.minimized && !w.hidden && !w.desktopWindow && !(w.excludeFromCapture && w.frameGeometry.width === 72 && w.frameGeometry.height === 72) && "
         f"w.frameGeometry.x <= {x:.0f} && {x:.0f} < w.frameGeometry.x + w.frameGeometry.width && "
         f"w.frameGeometry.y <= {y:.0f} && {y:.0f} < w.frameGeometry.y + w.frameGeometry.height)"
         ".map(w => ({id: String(w.internalId), pid: w.pid, note: w.notification || w.criticalNotification || false, gone: w.deleted || false}))")

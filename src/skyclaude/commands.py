@@ -40,8 +40,9 @@ VERBS = {
 #   system WHAT VALUE                  volume, media, brightness, theme, screenshot, ... without a click
 #   choose X Y "option"                pick an option in a drop-down list
 #   set "NAME" on|off                  a check box or switch: click it only if it is not so already
+#   pick N                             press button N of the page part that is not in the picture
 #   watch "text"                       live mode: nothing to do until the screen changes
-SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set"}
+SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick"}
 WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "close", "left", "right", "top", "bottom",
                 "top-left", "top-right", "bottom-left", "bottom-right"}
 SYSTEM = {  # what -> allowed values
@@ -172,7 +173,7 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return None  # prose
         return Command("open", {"text": text}, raw, index) if text.strip() else bad("open needs an app name")
     if verb == "tap":
-        if not re.fullmatch(r'"[^"]{2,60}"(?:\s*[,>]?\s*"[^"]{2,60}"){0,19}', rest):
+        if not re.fullmatch(r'"[^"]{1,60}"(?:\s*[,>]?\s*"[^"]{1,60}"){0,19}', rest):
             return bad('use: tap "TEXT" ["NEXT TEXT" ...]') if rest[:1] == '"' else None
         texts = re.findall(r'"([^"]+)"', rest)
         return Command("tap", {"text": texts[0], "texts": texts}, raw, index)
@@ -181,6 +182,9 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if not m:
             return bad('use: set "NAME" on|off') if rest[:1] == '"' else None
         return Command("set", {"text": m[1], "state": m[2].lower()}, raw, index)
+    if verb == "pick":
+        m = re.fullmatch(r'[\[#]?(\d{1,7})\]?(?:\s+.*)?', rest)
+        return Command("pick", {"n": int(m[1]), "text": ""}, f"pick {m[1]}", index) if m else None
     if verb == "whenever":
         m = re.fullmatch(r'"([^"]{2,60})"(?:\s+with\s+"([^"]{2,60})")?\s+(click|press\s+(\S+)|say\s+"([^"]{1,200})")', rest, re.I)
         if not m:

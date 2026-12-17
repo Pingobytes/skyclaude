@@ -26,15 +26,15 @@ MANY = 25  # so many new texts are another page: then one word proves nothing
 LONG = 60
 
 
-def _texts(seen: Seen) -> Counter:
-    return Counter(t.text for t in seen.texts)
+def _texts(seen: Seen, far: bool = True) -> Counter:
+    return Counter([t.text for t in seen.texts] + list(seen.far or () if far else ()))
 
 
 def _clean(before: Seen, after: Seen) -> list[str] | None:
     """New texts of the same window, or None if something looks wrong."""
     if after.window != before.window or after.dialogs > before.dialogs:
         return None
-    new = list((_texts(after) - _texts(before)).elements())
+    new = list((_texts(after, before.far is not None) - _texts(before)).elements())
     return None if len(new) > MANY or any(TROUBLE.search(t) for t in new) else new
 
 

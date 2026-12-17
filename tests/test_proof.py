@@ -121,7 +121,7 @@ class Window:
 
         brain.executor.execute = execute
 
-    def look(self, typed=()):
+    def look(self, typed=(), far=False):
         s = self.state
         self.seen = Seen("a", time.monotonic(), s.items, s.texts, s.dialogs, s.fields, tuple(t in self.filled for t in typed), self.place)
         self.items, self.t = list(s.items), self.seen.t
@@ -267,3 +267,66 @@ def test_the_same_request_again_is_done_again():
 
     assert asyncio.run(twice()) == (("done", "saved"), ("done", "saved again"))
     assert brain.executor.ran.count('tap "Save"') == 2 and "did nothing for this new request" in brain.talk.asked[2]
+
+
+# ---------------------------------------------------------------- the part of a page outside the picture
+HIDDEN = ((("Ada Lovelace",), ("ada@example.org",), ("Archive", 7, "button", "")), (("Delete", 8, "button", ""),), (("Alerts", 9, "check box", "off"),))
+
+
+class LongPage(Window):
+    pressed: list = []
+
+    def look(self, typed=(), far=False):
+        s = super().look(typed)
+        self.seen = Seen(**{**{f: getattr(s, f) for f in s.__dataclass_fields__}, "hidden": HIDDEN, "far": ("Ada Lovelace", "ada@example.org")})
+        return self.seen
+
+
+def test_pick_is_parsed():
+    assert [parse_line(s).args["n"] for s in ("pick 12", "pick [12]", "PICK #12", 'pick 12 "Archive"')] == [12] * 4
+    assert not hasattr(parse_line("pick Archive"), "args") or "n" not in parse_line("pick Archive").args
+
+
+def test_claude_reads_the_rest_of_the_page_and_presses_there():
+    brain = make(["pick 7\npick 8\npick 99", 'done "ok"'])
+    LongPage(brain, seen(SAVE), lambda cmd, s: None)
+    asyncio.run(run_job(brain, Words("archive Ada")))
+    sent = str(brain.talk.asked[0])
+    assert "NOT in the picture" in sent and "Ada Lovelace | ada@example.org | [7] button 'Archive'" in sent and "[9] check box 'Alerts' (off)" in sent
+    assert brain.picks[7][0].name == "Archive" and brain.picks[7][1] == "Ada Lovelace | ada@example.org"
+    # You named "archive". "Delete" goes to the second model, and it reads the name, not only the number.
+    assert not any("Archive" in c for c in brain.gate.checked) and any("pick 8 'Delete'" in c for c in brain.gate.checked)
+    assert not any("99" in c for c in brain.gate.checked)  # no such number: it does nothing, so nobody is asked
+
+
+def test_numbers_of_the_page_before_do_not_count():
+    brain = make([])
+    LongPage(brain, seen(SAVE), lambda cmd, s: None)
+    assert brain._hidden() and 7 in brain.picks
+    brain.names.seen = seen(SAVE)
+    assert not brain._hidden() and not brain.picks
+
+
+def test_a_pick_needs_the_window_and_the_name(tmp_path):
+    from types import SimpleNamespace
+
+    from test_sky import make_executor
+
+    executor, asked = make_executor(tmp_path, None)[0], []
+    executor.names = SimpleNamespace(press=lambda *a: asked.append(a) or "")
+    good = parse_line("pick 7")
+    good.args.update(text="Archive", window="a")
+    assert not asyncio.run(executor.execute(good, None)).error and asked == [("a", 7, "Archive")]
+    assert "not in the list" in asyncio.run(executor.execute(parse_line("pick 8"), None)).error and len(asked) == 1
+
+
+def test_a_message_outside_the_picture_counts_only_if_both_readings_had_that_part():
+    def with_far(far):
+        return Seen("a", time.monotonic(), (SAVE,), (), 0, 0, (), "", far)
+
+    assert proof.message(with_far(("Profile",)), with_far(("Profile", "Saved.")), SAVE) == "Saved."
+    assert not proof.message(with_far(None), with_far(("Profile", "Saved.")), SAVE)  # it can have stood there before
+
+
+def test_tap_takes_a_name_with_one_character():
+    assert parse_line('tap "+" "+"').args["texts"] == ["+", "+"] and isinstance(parse_line('tap ""'), Rejected)
