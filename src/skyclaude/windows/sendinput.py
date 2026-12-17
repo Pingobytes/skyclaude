@@ -152,7 +152,7 @@ class SendInputBackend:
 
     def _type_keys(self, text: str) -> None:
         """A calculator knows only keys of the keyboard, not characters."""
-        sums, last = bool(SUMS.fullmatch(text)), self._tapped
+        sums, last = not getattr(self, "in_field", False) and bool(SUMS.fullmatch(text)), self._tapped  # in a text field there is no calculator
         slow, layout = desk.slow_with_keys(), desk.keyboard_layout()
         held = False  # Shift
         caps = bool(desk.user.GetKeyState(0x14) & 1)

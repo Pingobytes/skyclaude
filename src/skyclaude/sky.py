@@ -85,7 +85,9 @@ window ACTION "App"                 (focus, close, minimize, maximize, restore, 
   type "7*8="
   settle
   done "7 times 8 is 56"
-- Keyboard input goes to the active window. Do not click first in a window that just opened.
+- Keyboard input goes to the active window. Do not click first in a window that just opened. A field in a page or form always needs its click before type, and press ctrl+a if it has text already.
+- Before the first command, write at most 10 words, and only numbers or names that you must compare or add, for example: fits: Kim 41, Ola 39. Never write where you will click, why, or in which order. If nothing must be compared, begin with the command.
+- Compare what is chosen on the page now (list, account, folder, date, tab) with the request. If it is another one, choose the right one and go on with the next steps in the same reply. Do not begin with settle if the page is there.
 - "Already done" lists steps that ran before you were asked. Do not repeat them.
 """.replace("SETTINGS_APP", SETTINGS_APP)
 SHOW_PROMPT = """show X Y W H "Click here to ..."     (a big arrow points at that region for the user; when the user asks how or where, show the next step and do not click it yourself)
@@ -474,6 +476,8 @@ class SkyExecutor(Executor):
                 found, seen = await self._places(text) if ready else ([], 0.0)
                 if len(found) == 1 or time.monotonic() >= end:
                     break
+                if len(found) > 1 and self.video.quiet_for() >= 0.3:
+                    break  # a still screen with more than one: waiting does not help
                 mark, pause = self.video.changed_at, time.monotonic() + (0.03 if ready else 0.004)
                 while self.video.changed_at == mark and time.monotonic() < pause:
                     await asyncio.sleep(0.003)
@@ -493,6 +497,8 @@ class SkyExecutor(Executor):
     taps = 0  # clicks of the last chain
 
     async def _places(self, text: str) -> tuple[list, float]:
+        if self.names is not None and (named := await asyncio.to_thread(self._sure, text)):
+            return named, time.monotonic()
         found, seen = await self.video.eyes.find(text)
         if found:  # our own terminal can show the same words
             over = [await asyncio.to_thread(kwin.window_at, *self._global(x + w / 2, y + h / 2)) for x, y, w, h in found]
@@ -505,6 +511,18 @@ class SkyExecutor(Executor):
         return found, seen
 
     names = None  # linux/names.py
+
+    def _sure(self, text: str) -> list:
+        """The program itself says where its only button with this name is, or its only text: no need to read the picture (0.1 to 0.5 s)."""
+        from .linux.names import Item, same_name
+
+        seen = self.names.look() if hasattr(self.names, "look") else None
+        if seen is None:
+            return []
+        hits = [i for i in seen.items if same_name(i.name, text)]
+        if not hits and not seen.dialogs:
+            hits = [Item("", t.text, t.x, t.y, t.w, t.h, window=seen.window) for t in seen.texts if same_name(t.text, text)]
+        return [self._box(hits[0])] if len(hits) == 1 and self._free(hits[0]) else []
 
     def _named(self, text: str) -> list:
         from .linux.names import same_name
@@ -697,6 +715,8 @@ class SkyExecutor(Executor):
         x, y = Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"])
         if not self.live:
             return
+        if await self._choose_by_key(x, y, cmd.args["text"]):
+            return
         before, began = kwin.pointer(), time.monotonic()
         self.backend.click_at(x, y)
         await settle(self.video, 0.35, self.should_stop, (began, time.monotonic()), quiet=0.05)
@@ -708,6 +728,25 @@ class SkyExecutor(Executor):
         for ev in plan_events(parse_line("press return"), None, HeldState()):
             self.backend.post(ev)
         self.backend.move_to(*before)
+
+    async def _choose_by_key(self, x: float, y: float, text: str) -> bool:
+        """A closed list of a web page takes one letter: 0.05 s, and nothing opens."""
+        ready = getattr(self.names, "ready_list", None)
+        if ready is None or not (over := await asyncio.to_thread(kwin.window_at, x, y)) or over["pid"] in OWN:
+            return False
+        got = await asyncio.to_thread(ready, x, y, text)
+        if got is None or self.should_stop():
+            return False
+        option, key = got
+        if key:
+            for ev in plan_events(Command("type", {"text": key}, ""), None, HeldState()):
+                self.backend.post(ev)
+        end = time.monotonic() + 0.25
+        while time.monotonic() < end:
+            if any(i.role == "combo box" and i.state == option[:40] and i.x <= x < i.x + i.w and i.y <= y < i.y + i.h for i in await asyncio.to_thread(self.names.read)):
+                return True
+            await asyncio.sleep(0.01)
+        return False
 
     async def _set(self, cmd: Command, frame) -> None:
         """Never toggles blindly: the program itself says whether it is on."""

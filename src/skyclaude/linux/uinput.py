@@ -166,11 +166,13 @@ class UInputBackend:
                 pass
         return False
 
+    in_field = False  # the keyboard is in a text field: no calculator
+
     def _type(self, text: str) -> None:
         caps = self._caps_lock()
         # A calculator shows each key as a button press of 0.1 s and loses the
         # second 7 of "77" if it comes sooner. Normal text has no such limit.
-        sums, last = bool(re.fullmatch(r"[\d+\-*/().,=%^\s]+", text)), self._tapped
+        sums, last = not self.in_field and bool(re.fullmatch(r"[\d+\-*/().,=%^\s]+", text)), self._tapped
         for typable, run in text_runs(text):
             if not typable:
                 self._paste(run)

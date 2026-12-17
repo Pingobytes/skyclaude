@@ -127,3 +127,17 @@ def test_equal_digits_in_a_calculation_are_not_lost(monkeypatch):
     taps.clear()
     b._type("hello 77")  # normal text stays fast
     assert taps[-1][1] - taps[0][1] < 0.1
+
+
+def test_numbers_in_a_text_field_are_typed_fast(monkeypatch):
+    import time
+
+    from skyclaude.linux import uinput
+
+    b = uinput.UInputBackend.__new__(uinput.UInputBackend)
+    b._tapped, b.in_field, taps = {}, True, []
+    monkeypatch.setattr(b, "_caps_lock", lambda: False)
+    monkeypatch.setattr(b, "_refuse_when_locked", lambda: None)
+    monkeypatch.setattr(b, "_tap", lambda name, shift=False: taps.append((name, time.monotonic())))
+    b._type("500.00")
+    assert len(taps) == 6 and taps[-1][1] - taps[0][1] < 0.1

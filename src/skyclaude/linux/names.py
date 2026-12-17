@@ -131,6 +131,21 @@ class Names:
                          tuple(t[0] for t in msg["far"]) if msg.get("far") is not None else None, *(tuple(tuple(tuple(p) for p in row) for row in msg.get(k, ())) for k in ("shown", "hidden")))
         return self.items
 
+    def ready_list(self, x: float, y: float, option: str) -> tuple[str, str] | None:
+        """(option, the key that chooses it) after the drop-down list at this place got the keyboard, or None: open it with a click."""
+        with self._lock:
+            win = self.desk.active_place() if self._alive() else None
+            if win is None:
+                return None
+            self._n += 1
+            try:
+                self.proc.stdin.write(json.dumps({"n": self._n, "list": [x, y], "option": option, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}}).encode() + b"\n")
+                self.proc.stdin.flush()
+                msg = self._line(3.0)
+            except OSError:
+                msg = None
+            return (msg["option"], msg["key"]) if msg and "key" in msg else None
+
     def press(self, window: str, number: int, name: str) -> str:
         """Press a button outside the picture. Empty, or why not."""
         with self._lock:

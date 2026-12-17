@@ -128,7 +128,7 @@ The model is [qev-0.8b](https://huggingface.co/Labqoat/qev-0.8b) (Labqoat, Apach
 
 ## Safety and privacy
 
-**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. It asks you, in plain words, only if a step would:
+**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. If a page only asks again what you said already ("Apply the changes?" after "Save changes"), SkyClaude presses yes. If that question has any new word or number ("to all 14 teams?", "cannot be undone"), Claude reads it first. It asks you, in plain words, only if a step would:
 
 - pay, buy or agree to a contract (always)
 - give away passwords, keys or private data

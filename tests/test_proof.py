@@ -86,6 +86,13 @@ def test_the_number_beside_plus_and_minus():
     assert not proof.stepped(counter(1, *two), counter(2, *two), plus)  # which number is it?
 
 
+def test_a_number_that_is_not_right_stops_the_next_button():
+    plus = counter(1).items[1]
+    assert proof.missed(counter(1), counter(2), plus, 3) == "the number beside '+' is 2, not 4"
+    assert not proof.missed(counter(1), counter(4), plus, 3) and not proof.missed(counter(1), counter(2), SAVE, 3)
+    assert not proof.missed(counter(1), counter(2, Text("7", 120, 5, 10, 20)), plus, 3)  # not known
+
+
 def test_a_button_worked_if_it_brought_the_next_one():
     apply = Item("button", "Apply", 0, 300, 80, 30)
     first = (SAVE, 1, seen(SAVE))
@@ -101,6 +108,16 @@ def test_switches_are_a_proof_only_if_nothing_has_to_be_saved():
 
 
 # ---------------------------------------------------------------- in the running task
+def test_a_short_name_of_a_check_box():
+    def box(*names):
+        return [Item("check box", n, 0, 30 * i, 20, 20, state="on") for i, n in enumerate(names)]
+
+    assert proof.whole_name(box("Breakfast", "Send me the newsletter"), "Newsletter") == "Send me the newsletter"
+    assert proof.whole_name(box("Newsletter", "Send me the newsletter"), "Newsletter") == "Newsletter"
+    for names in (["Do not send me the newsletter"], ["Don't send the newsletter"], ["Daily newsletter", "Weekly newsletter"], ["Newsletters"], ["Unsubscribe from the newsletter"], ["Breakfast"]):
+        assert proof.whole_name(box(*names), "Newsletter") == "Newsletter"  # the opposite, two, or another word
+
+
 class Window:
     """names for LiveBrain: the window changes when a command runs."""
 

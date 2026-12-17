@@ -9,6 +9,7 @@ texts: labels and other fixed text of the window. typed: the question can have "
 typed itself; the answer is only whether it stands in a text field now.
 
 hidden: the part of a web page that is not on the screen, in rows: [[[text], [text, id, role, state], ...], ...];
+{"n": id, ..., "list": [x, y], "option": "text"}: gives the keyboard to this closed drop-down list, {"n": id, "option": "Blue", "key": "b"}.
 {"n": id, "press": id} presses one of these buttons, {"n": id, "ok": true} or {"n": id, "error": "..."}.
 
 Applications know only the place inside their own window. KWin knows where the
@@ -68,6 +69,7 @@ class Page:
 
     def __init__(self, typed=(), far=False):
         self.web = False  # there is a web page, and it has content
+        self.bars, self.body = [], None  # (top, bottom) of alerts outside the web page, and of the page
         self.later = [] if far else None  # parts of a web page outside the window; None: not asked
         self.far = []  # their texts
         self.hidden = []  # (node, role, name, x, y, w, h, state) in a web page, maybe outside the window
@@ -83,6 +85,11 @@ class Page:
         for t in self.typed:
             has = Atspi.Text.get_text(node, max(0, caret - 4000), min(size, caret + 4000))
             self.typed[t] = self.typed[t] or " ".join(t.split()) in " ".join(has.split())
+
+
+def over_page(bars, body):
+    """A bar of the browser above the page ("You use an unsupported flag") covers nothing and asks nothing about the page."""
+    return sum(body is None or top < body[1] and bottom > body[0] for top, bottom in bars)
 
 
 def walk(node, out, end, page, depth=0, web=False, inside=False, far=False):
@@ -103,7 +110,11 @@ def walk(node, out, end, page, depth=0, web=False, inside=False, far=False):
             if not far and node.get_text_iface() is not None:
                 page.field(node, role)
         if role in {"dialog", "alert"} and not far:
-            page.dialogs += 1
+            if role == "alert" and not web:
+                e = node.get_extents(Atspi.CoordType.WINDOW)
+                page.bars.append((e.y, e.y + e.height))
+            else:
+                page.dialogs += 1
         if role in FIXED and name and not inside and len(page.far if far else page.texts) < MAX_TEXTS:
             e = node.get_extents(Atspi.CoordType.WINDOW)
             if e.width > 3 and e.height > 3 and (not (texts := page.far if far else page.texts) or texts[-1][0] != name[:120]):  # a heading and its text
@@ -112,6 +123,9 @@ def walk(node, out, end, page, depth=0, web=False, inside=False, far=False):
                     page.hidden.append((node, "", texts[-1][0], e.x, e.y, e.width, e.height, "", showing))
         if role in {"entry", "combo box"} and not name:
             name = (node.get_attributes() or {}).get("placeholder-text", "") or (node.get_description() or "")
+        if role == "document web" and not web:
+            e = node.get_extents(Atspi.CoordType.WINDOW)
+            page.body = page.body or (e.y, e.y + e.height)
         web = web or role == "document web"
         page.web = page.web or (role == "document web" and node.get_child_count() > 0)
         if role in ROLES and not (web and role == "table cell") and (name or role in {"entry", "combo box"}) and node.get_state_set().contains(Atspi.StateType.ENABLED):
@@ -204,7 +218,7 @@ def read(msg):
         shown = rows(seen, False) if hidden else []  # a table in one piece is easier to compare
     else:
         hidden, shown = [], []
-    return {"n": msg["n"], "items": out, "focus": focus[0], "texts": page.texts, "dialogs": page.dialogs, "fields": page.fields,
+    return {"n": msg["n"], "items": out, "focus": focus[0], "texts": page.texts, "dialogs": page.dialogs + over_page(page.bars, page.body), "fields": page.fields,
             "typed": list(page.typed.values()), "hidden": hidden, "shown": shown, "far": [[t, x, y, w, h] for t, x, y, w, h in page.far] if page.later is not None else None, "ms": round((time.monotonic() - began) * 1000)}
 
 
@@ -249,6 +263,26 @@ def rows(found, numbers=True):
     return out
 
 
+def ready_list(msg):
+    """Give the keyboard to a closed drop-down list of a web page, if one letter is enough to choose the option.
+
+    More letters would choose other options on the way, and the page would react to each of them."""
+    (x, y), want, found, page = msg["list"], msg["option"].casefold(), top(msg), Page()
+    if found is None:
+        return {"error": "window"}
+    node, dx, dy = found
+    walk(node, [], time.monotonic() + LIMIT_S, page)
+    here = [h for h in page.hidden if h[1] == "combo box" and h[8] and h[3] <= x - dx < h[3] + h[5] and h[4] <= y - dy < h[4] + h[6]]
+    menu = here[0][0].get_child_at_index(0) if len(here) == 1 and here[0][0].get_child_count() else None
+    options = [title(menu.get_child_at_index(i)) for i in range(min(menu.get_child_count(), 60))] if menu is not None else []
+    hits = [o for o in options if o.casefold() == want] or [o for o in options if o.casefold().startswith(want)]
+    if len(hits) != 1 or not hits[0][:1].isalnum() or not hits[0][:1].isascii() or sum(o[:1].casefold() == hits[0][:1].casefold() for o in options) != 1:
+        return {"error": "option"}
+    if hits[0] == here[0][7]:
+        return {"option": hits[0], "key": ""}
+    return {"option": hits[0], "key": hits[0][0].lower()} if here[0][0].grab_focus() else {"error": "focus"}
+
+
 def title(node):
     return " ".join((node.get_name() or "").split())
 
@@ -291,6 +325,8 @@ def main():
                 if "press" in msg:
                     why = press(msg["press"], msg["name"])
                     reply = {"n": msg["n"], **({"error": why} if why else {"ok": True})}
+                elif "list" in msg:
+                    reply = {"n": msg["n"], **ready_list(msg)}
                 else:
                     reply = read(msg)
             except Exception as exc:

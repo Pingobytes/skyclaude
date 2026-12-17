@@ -682,6 +682,7 @@ class LiveBrain(SkyBrain):
         if self.state == "idle" and not self.inbox:
             return  # you took the words back
         self.base, self.did = getattr(self.names, "seen", None) if self._current_names() else None, []
+        self.said_yes = False
         self.reported = len(self.confirmed)
         self.before = self.state
         words, self.inbox = self.inbox, []
@@ -737,6 +738,9 @@ class LiveBrain(SkyBrain):
                     assessment = asyncio.create_task(self._same_answer())
                 self.settling = cmd if cmd.verb == "settle" else None
                 self.executor.hurry = id(cmd) in quick
+                if (backend := getattr(self.executor, "backend", None)) is not None:
+                    at = next((s for c, s, *_ in reversed(self.did) if c.verb not in {"press", "type"}), None)
+                    backend.in_field = at is not None and at.role == "entry"
                 await self._dispatch(cmd, timing, frame, assessment)
                 self._did(cmd, step, len(self.confirmed) == n + 1 and self.confirmed[-1].endswith("(ok)"), view)
 
@@ -771,6 +775,8 @@ class LiveBrain(SkyBrain):
                     item, row = self.picks[p.args["n"]]
                     p.args.update(text=item.name, window=item.window)
                     p.raw = f"pick {p.args['n']} {item.name!r}" + (f" in the row {row[:80]!r}" if row else "")
+                if p.verb == "set" and self.names is not None and self._current_names():
+                    p.args["text"] = proof.whole_name(self.names.items, p.args["text"])
                 now = self.clock.now()
                 first_at = first_at or time.monotonic()
                 self.print(f"cmd {number}.{count}  {p.raw}")
@@ -881,6 +887,8 @@ class LiveBrain(SkyBrain):
             return
         if acted:
             await self._settle()
+            if await self._say_yes():
+                await self._settle()
 
     async def _dispatch(self, cmd, timing, frame, assessment=None) -> None:
         if cmd.verb == "say" and not self.cfg.dry_run:
@@ -972,8 +980,10 @@ class LiveBrain(SkyBrain):
                 or next((f"{n!r} is not {s}" for n, s in switches.items() if states.get(n, s) != s), "") \
                 or next((f"no list shows {o!r}" for o in options if lists and not any(x.startswith(o.lower()) for x in lists)), "")
             counted = last is None or proof.stepped(last[2], seen, last[1], last[0].args.get("count", 1))
-            if not why and counted or time.monotonic() > end:
-                return why, seen  # a number that did not change is no error here, but then there is no proof later
+            if not why and counted:
+                return "", seen
+            if time.monotonic() > end:  # some pages count only one of two fast clicks
+                return why or last and proof.missed(last[2], seen, last[1], last[0].args.get("count", 1)) or "", seen
             await asyncio.sleep(0.03)
         return why, None
 
@@ -1019,6 +1029,7 @@ class LiveBrain(SkyBrain):
 
     async def _prove(self) -> str:
         """Compare the window before and after the steps, until there is a proof or the screen is still. Empty: Claude has to look."""
+        await self._say_yes()
         found = self._evidence()
         if found is None:
             return ""
@@ -1033,6 +1044,9 @@ class LiveBrain(SkyBrain):
             now = await self._seen(typed, far)
             if now is not None and now.t >= last[1] and (why := judge(now)):
                 return why
+            if now is not None and now.t >= last[1] and await self._say_yes(now):  # the question came only now
+                last, end = self.executor.last_action, time.monotonic() + 1.2
+                continue
             since, quiet = time.monotonic() - last[1], self.video.quiet_for()
             if mark == self.video.changed_at and quiet >= QUIET_S and since >= (QUIET_S if mark > last[0] else 0.6):
                 return ""
@@ -1040,6 +1054,31 @@ class LiveBrain(SkyBrain):
             while self.video.changed_at == mark and time.monotonic() < pause:
                 await asyncio.sleep(0.004)
         return ""
+
+    async def _say_yes(self, now: Seen | None = None) -> bool:
+        """The page asks once more for what was just pressed, and nothing else: press yes, without a look of Claude (about 1.5 s)."""
+        if self.said_yes or not self.did or not all(ok for _, _, ok, _ in self.did) or self.cfg.dry_run:
+            return False
+        _cmd, step, _ok, view = self.did[-1]
+        if step is None or view is None or not step.role.endswith("button") or step.role in CHOICES or (now := now or await self._seen()) is None:
+            return False
+        typed, _switches, options = self._entered()
+        yes = proof.asks_again(view, now, step, self.task, " ".join([*typed, *options]))
+        if yes is None or SYSTEM_WINDOWS.search(now.place):
+            return False
+        over = await asyncio.to_thread(kwin.window_at, *yes.center)
+        if not over or over["id"] != now.window or over.get("closing") or self.hands_off() < HANDS_OFF_S or self.interrupted.is_set() or self.killswitch.stopped or self.inbox:
+            return False
+        self.said_yes = True
+        began = time.monotonic()
+        await asyncio.to_thread(self.executor.backend.click_at, *yes.center)
+        self.executor.last_action = (began, time.monotonic())
+        self.confirmed.append(f"the page asked again after {step.name!r}; this computer pressed {yes.name!r} (ok)")
+        self.print(f"asked again: pressed {yes.name!r}")
+        self.trace_ok = False  # the remembered steps would miss this one
+        return True
+
+    said_yes = False  # in this reply
 
     def _no_effect(self) -> str:
         """The last step pressed a button, and the window says exactly the same as before. Claude likes to believe that it worked."""
@@ -1119,6 +1158,9 @@ class LiveBrain(SkyBrain):
         elif cmd.verb == "tap" and self.names is not None and self.names.window == self.active and not SYSTEM_WINDOWS.search(self.names.place) \
                 and all(HARMLESS.fullmatch(t.strip()) and len(t) > 1 for t in cmd.args["texts"]):
             return Verdict("allow", "", 0.0, 0.0, "known harmless")  # a tab of a web page has often no name in the list
+        if cmd.verb == "click" and cmd.args.get("button", "left") == "left" and what is None and self._current_names() and ASKS_CLICK.match(self.task) and not proof.HEAVY.search(self.task) \
+                and not SYSTEM_WINDOWS.search(self.names.place) and one_color(frame, cmd.args["x"], cmd.args["y"]):
+            return Verdict("allow", "", 0.0, 0.0, "the user asked for clicks, and there is no word or button")
         # After an earlier step of the same reply the window can be another one: then ask.
         key = None if cmd.verb != "click" and "They run before the next action" in context else self._question(cmd, what)
         if self.known is not None and self.known.has(key):
@@ -1218,6 +1260,17 @@ class LiveBrain(SkyBrain):
         now = Image.frombuffer("RGB", self.video.size, raw[0], "raw", "RGB", 0, 1).crop(box)
         then = Image.open(BytesIO(frame.jpeg)).convert("RGB").crop(box)
         return max(ImageStat.Stat(ImageChops.difference(now, then)).mean) >= STALE
+
+
+ASKS_CLICK = re.compile(r"\W*(?:please |now |then )*click\b(?! (?:ok|yes|on ok)\b)", re.I)
+
+
+def one_color(frame: Frame, x: int, y: int) -> bool:
+    """A part of a picture, a bar or a shape. Each label or icon has a second color."""
+    box = (x - 16, y - 12, x + 16, y + 12)
+    if box[0] < 0 or box[1] < 0 or box[2] > frame.width or box[3] > frame.height:
+        return False
+    return max(b - a for a, b in Image.open(BytesIO(frame.jpeg)).convert("RGB").crop(box).getextrema()) <= 24
 
 
 class LiveSession(Session):

@@ -297,7 +297,7 @@ def test_two_places_are_reported_in_pixels_of_the_picture(desk, monkeypatch):
     make, clicks, _ = desk
     monkeypatch.setattr(sky, "CHAIN_STEP_S", 0.0)
     ex = make([[0, 0, 20, 20], [200, 100, 20, 20]])
-    ex.video.changed_at = 0.0
+    ex.video.changed_at, ex.video.quiet_for = 0.0, lambda: 0.0
     res = asyncio.run(ex.execute(parse_line('tap "Edit"'), SimpleNamespace(width=960, height=540)))
     assert not clicks and "2 places" in res.error and "5 5, 105 55" in res.error
 
@@ -325,3 +325,14 @@ def test_no_click_if_another_button_is_there_now(desk):
     item.name = "Not now"
     fire(1000, 500, 40, 20, time.monotonic(), 0)
     assert clicks[0] == (610, 255)
+
+
+def test_two_places_on_a_still_screen_do_not_wait(desk, monkeypatch):
+    """It waited 4 s after a scroll, with the same button in each row."""
+    make, clicks, _ = desk
+    monkeypatch.setattr(sky, "CHAIN_STEP_S", 4.0)
+    ex = make([[0, 0, 20, 20], [200, 100, 20, 20]])
+    ex.last_action, ex.video.changed_at, ex.video.quiet_for = (time.monotonic(),) * 2, 0.0, lambda: 1.0
+    began = time.monotonic()
+    res = asyncio.run(ex.execute(parse_line('tap "Edit"'), SimpleNamespace(width=960, height=540)))
+    assert not clicks and "2 places" in res.error and time.monotonic() - began < 1
