@@ -102,11 +102,12 @@ The round button in the corner:
 - **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
 - **Reflexes.** "Close every pop-up with Later" becomes a local rule that reacts in about 0.1 s.
 - **Memory.** A finished request runs from memory the next time, and Claude only checks the result. It also knows the request with other words in it: after "search for cats in Spotify" it can do "look for the Beatles in Spotify".
+- **It checks its own result.** Your computer compares what the program says before and after the last step. If there is clear proof (a new "Saved.", "Add to cart" became "In cart", exactly the archived rows are gone), the task ends at once. If there is an error text, an open question or no proof, Claude looks again. Before it presses "Send", it also checks that the typed text, the switches and the options are really in the form. This works in programs that give their texts to screen readers, on Linux only; on Windows, Claude looks as before.
 - **Your rules.** Text in `~/.config/skyclaude/skyclaude.md` goes into every request, for example "Use Thunderbird for email".
 
 ## Safety and privacy
 
-**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. It asks you, in plain words, only if a step would:
+**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. It asks you, in plain words, only if a step would:
 
 - pay, buy or agree to a contract (always)
 - give away passwords, keys or private data
@@ -118,7 +119,7 @@ Commands such as `sudo`, `rm -rf` and `Remove-Item -Recurse` always ask. This ch
 
 **What leaves your computer.** While Claude works on a request, pictures of the shared screen and your words go to Anthropic through Claude Code. With the open microphone this includes every sentence that is not dropped here, so switch the microphone off for private talks, or use the wake word. Speech recognition runs on this computer. Sound is never sent or saved.
 
-**What stays on your computer.** `~/.skyclaude/runs` has logs of the requests, the steps and window titles. `~/.skyclaude/learned.json` has the remembered steps (`skyclaude --forget` deletes them). There is no telemetry.
+**What stays on your computer.** `~/.skyclaude/runs` has logs of the requests, the steps and window titles. `~/.skyclaude/learned.json` has the remembered steps (`skyclaude --forget` deletes them). `~/.skyclaude/safe.json` has fingerprints of buttons that the safety check found harmless, without names; `--forget` deletes them, too. To check that its own text arrived, SkyClaude compares it with the text fields of the window on your computer; what else stands there is not passed on, and password fields are not touched. There is no telemetry.
 
 ## Commands
 

@@ -39,8 +39,9 @@ VERBS = {
 #   tap "text" ["text" ...]            click the button with this text, then the next one as soon as it is there
 #   system WHAT VALUE                  volume, media, brightness, theme, screenshot, ... without a click
 #   choose X Y "option"                pick an option in a drop-down list
+#   set "NAME" on|off                  a check box or switch: click it only if it is not so already
 #   watch "text"                       live mode: nothing to do until the screen changes
-SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose"}
+SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set"}
 WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "close", "left", "right", "top", "bottom",
                 "top-left", "top-right", "bottom-left", "bottom-right"}
 SYSTEM = {  # what -> allowed values
@@ -175,6 +176,11 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad('use: tap "TEXT" ["NEXT TEXT" ...]') if rest[:1] == '"' else None
         texts = re.findall(r'"([^"]+)"', rest)
         return Command("tap", {"text": texts[0], "texts": texts}, raw, index)
+    if verb == "set":
+        m = re.fullmatch(r'"([^"]{2,80})"\s+(?:to\s+)?(on|off)', rest, re.I)
+        if not m:
+            return bad('use: set "NAME" on|off') if rest[:1] == '"' else None
+        return Command("set", {"text": m[1], "state": m[2].lower()}, raw, index)
     if verb == "whenever":
         m = re.fullmatch(r'"([^"]{2,60})"(?:\s+with\s+"([^"]{2,60})")?\s+(click|press\s+(\S+)|say\s+"([^"]{1,200})")', rest, re.I)
         if not m:

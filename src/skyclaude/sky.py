@@ -57,6 +57,7 @@ ARRIVAL_S = 6.0  # how long typed text waits for the window of a program that st
 CHAIN_STEP_S = 4.0  # how long one button of a chain may take to appear
 SKY_PROMPT = """
 You work in SkyClaude, with live video of the screen. Extra commands, faster than the ones above:
+set "Name" on|off                   (a check box or switch with this name: this computer waits until it is there, and clicks it only if it is not so already)
 choose X Y "Option"                 (pick an option in a drop-down list at X Y: it opens the list, finds the option and confirms, all in one)
 tap "Next"                          (this computer finds the button, link, tab or menu item with exactly this text and clicks its center)
 tap "Next" "Details" "Later"        (a chain, up to 20: it clicks the first, waits until the next one is there, clicks it, and so on, 0.1 s each)
@@ -124,7 +125,7 @@ def invented(text: str, seconds: float) -> bool:
 
 def enable_commands() -> None:
     commands.sky_enabled = True
-    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose"})
+    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set"})
 
 
 def user_rules(path: Path = RULES) -> str:
@@ -231,7 +232,7 @@ class SkyGate(SafetyGate):
             return self.mode != "off" and "texts" in cmd.args
         if cmd.verb == "window" and cmd.args["action"] == "close":
             return False  # the program itself asks about work that is not saved
-        if cmd.verb in {"when", "chase", "choose"}:
+        if cmd.verb in {"when", "chase", "choose", "set"}:
             return self.mode != "off"
         if cmd.verb == "open" and "target" not in cmd.args and "app" not in cmd.args:
             # A full address written by the model could carry data out.
@@ -573,7 +574,7 @@ class SkyExecutor(Executor):
             return
         before, began = kwin.pointer(), time.monotonic()
         self.backend.click_at(x, y)
-        await settle(self.video, 0.35, self.should_stop, (began, time.monotonic()))
+        await settle(self.video, 0.35, self.should_stop, (began, time.monotonic()), quiet=0.05)
         for ev in plan_events(Command("type", {"text": cmd.args["text"]}, ""), None, HeldState()):
             self.backend.post(ev)
         await asyncio.sleep(0.04)
@@ -583,9 +584,40 @@ class SkyExecutor(Executor):
             self.backend.post(ev)
         self.backend.move_to(*before)
 
+    async def _set(self, cmd: Command, frame) -> None:
+        """Never toggles blindly: the program itself says whether it is on."""
+        if self.names is None:
+            raise RuntimeError("the state of switches is not known here; use click X Y")
+        if not self.live:
+            return
+        from .linux.names import same_name
+
+        name, state, began, clicked = cmd.args["text"], cmd.args["state"], time.monotonic(), 0.0
+        while True:
+            if self.should_stop():
+                raise RuntimeError("stopped")
+            mark = self.video.changed_at
+            hits = [i for i in await asyncio.to_thread(self.names.read) if i.state in {"on", "off"} and same_name(i.name, name)]
+            now = time.monotonic()
+            if len(hits) == 1 and hits[0].state == state:
+                return
+            if len(hits) == 1 and not clicked and await asyncio.to_thread(self._free, hits[0]):
+                before = kwin.pointer()
+                self.backend.click_at(*hits[0].center)
+                self.backend.move_to(*before)
+                clicked = time.monotonic()
+                self.last_action = (now, clicked)
+                continue
+            if now - (clicked or began) > (0.8 if clicked else 1.5):
+                raise RuntimeError(f"{name!r} did not change" if clicked else f"{len(hits)} switches or check boxes with the name {name!r}")
+            while self.video.changed_at == mark and time.monotonic() < now + 0.05:
+                await asyncio.sleep(0.004)
+
+    hurry = False  # the next step waits for its own target, or the result is checked another way
+
     async def _settle(self, cmd: Command, frame) -> None:
         if self.live:
-            await settle(self.video, cmd.args["ms"] / 1000, self.should_stop, self.last_action)
+            await settle(self.video, cmd.args["ms"] / 1000, lambda: self.hurry or self.should_stop(), self.last_action)
 
     async def _window(self, cmd: Command, frame) -> None:
         text = cmd.args["app"]
@@ -683,17 +715,17 @@ class SkyExecutor(Executor):
         self.last_reflex = {"reaction_ms": round((pressed[0] - seen) * 1000, 2)}
 
 
-async def settle(video, limit_s: float, should_stop=lambda: False, since: tuple[float, float] | None = None) -> None:
+async def settle(video, limit_s: float, should_stop=lambda: False, since: tuple[float, float] | None = None, quiet: float | None = None) -> None:
     """Return when the screen reacted and is still, or did not react at all.
 
     since: start and end time of the last action; a reaction counts from its start.
     """
-    now = time.monotonic()
+    now, quiet = time.monotonic(), quiet or QUIET_S
     began, ended = since or (now, now)
     still = video.still(began) if hasattr(video, "still") else None  # a film that plays already is no reaction
     while time.monotonic() - now < limit_s and not should_stop():
         waited, changed = time.monotonic() - ended, still.last() if still is not None else video.changed_at
-        if waited >= (QUIET_S if changed > began else 0.6) and (time.monotonic() - changed if still is not None else video.quiet_for()) >= QUIET_S:
+        if waited >= (quiet if changed > began else 0.6) and (time.monotonic() - changed if still is not None else video.quiet_for()) >= quiet:
             return
         await asyncio.sleep(0.01)
 
@@ -1617,7 +1649,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = p.parse_args(argv)
         if args.forget:
-            (Path(load_config(args.config).data_dir).expanduser() / "learned.json").unlink(missing_ok=True)
+            for name in ("learned.json", "safe.json"):
+                (Path(load_config(args.config).data_dir).expanduser() / name).unlink(missing_ok=True)
             print("All remembered requests are deleted.")
             return 0
         return asyncio.run(run(args))

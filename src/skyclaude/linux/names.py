@@ -30,6 +30,29 @@ class Item:
         return self.x + self.w / 2, self.y + self.h / 2
 
 
+@dataclass(frozen=True)
+class Text:
+    """Fixed text of a window, in desktop coordinates."""
+    text: str
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+@dataclass(frozen=True)
+class Seen:
+    """One reading of one window."""
+    window: str
+    t: float  # when the reading began
+    items: tuple[Item, ...]
+    texts: tuple[Text, ...] = ()
+    dialogs: int = 0
+    fields: int = 0
+    typed: tuple[bool, ...] = ()  # for each text of the question: does it stand in a field?
+    place: str = ""
+
+
 class Names:
     command = [PYTHON, "-I", str(WORKER)]
     missing = "button names are not available (needs python3-gi and gir1.2-atspi-2.0)"
@@ -45,6 +68,7 @@ class Names:
         self.ms = 0
         self.focus = ""  # "text": a text field of that window has the keyboard
         self.place = ""  # program and title of that window
+        self.seen: Seen | None = None  # the newest answer with the texts of the window
 
     def start(self, timeout: float = 3.0) -> "Names":
         self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -64,33 +88,44 @@ class Names:
         finally:
             timer.cancel()
 
+    def look(self, typed: tuple[str, ...] = ()) -> Seen | None:
+        """A new reading with everything that the window shows."""
+        with self._lock:
+            self._read(typed)
+            return self.seen
+
     def read(self) -> list[Item]:
         """Blocking, 10 to 150 ms. Empty if the application has no tree."""
         with self._lock:
-            if not self._alive():
-                self.items, self.window = [], ""
-                return []
-            win = self.desk.active_place()
-            if win is None:
-                self.items, self.window = [], ""
-                return []
-            self._n += 1
-            self.focus = ""
-            began = time.monotonic()
-            try:
-                self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}}).encode() + b"\n")
-                self.proc.stdin.flush()
-                msg = self._line(3.0)
-            except OSError:
-                msg = None
-            after = self.desk.active_place()
-            if msg is None or after is None or any(after[k] != win[k] for k in ("id", "client")):
-                self.items, self.window = [], ""  # old names must not be used for a safety decision
-                return []  # the window moved or changed while we read it
-            self.items = [Item(*i[:6], window=win["id"], state=i[6] if len(i) > 6 else "") for i in msg["items"]]
-            self.focus = msg.get("focus", "")
-            self.window, self.t, self.ms, self.place = win["id"], began, msg.get("ms", 0), f"{win.get('app', '')} {win['title']}"
-            return self.items
+            return self._read()
+
+    def _read(self, typed: tuple[str, ...] = ()) -> list[Item]:
+        if not self._alive():
+            self.items, self.window, self.seen = [], "", None
+            return []
+        win = self.desk.active_place()
+        if win is None:
+            self.items, self.window, self.seen = [], "", None
+            return []
+        self._n += 1
+        self.focus = ""
+        began = time.monotonic()
+        try:
+            self.proc.stdin.write(json.dumps({"n": self._n, **{k: win[k] for k in ("id", "pid", "title", "client", "buffer")}, **({"typed": typed} if typed else {})}).encode() + b"\n")
+            self.proc.stdin.flush()
+            msg = self._line(3.0)
+        except OSError:
+            msg = None
+        after = self.desk.active_place()
+        if msg is None or after is None or any(after[k] != win[k] for k in ("id", "client")):
+            self.items, self.window, self.seen = [], "", None  # old names must not be used for a safety decision
+            return []  # the window moved or changed while we read it
+        self.items = [Item(*i[:6], window=win["id"], state=i[6] if len(i) > 6 else "") for i in msg["items"]]
+        self.focus = msg.get("focus", "")
+        self.window, self.t, self.ms, self.place = win["id"], began, msg.get("ms", 0), f"{win.get('app', '')} {win['title']}"
+        self.seen = Seen(win["id"], began, tuple(self.items), tuple(Text(*t) for t in msg.get("texts", ())), msg.get("dialogs", 0),
+                         msg.get("fields", 0), tuple(msg.get("typed", ())), self.place)
+        return self.items
 
     started = 0.0
 

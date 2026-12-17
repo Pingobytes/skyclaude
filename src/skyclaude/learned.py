@@ -18,7 +18,7 @@ from urllib.parse import quote_plus, unquote_plus
 
 from .commands import Command, parse_line
 
-KEEP = {"system", "open", "settle", "window", "tap", "type", "press"}
+KEEP = {"system", "open", "settle", "window", "tap", "set", "type", "press"}
 IGNORE = {"say", "done", "note"}
 MAX_STEPS, MAX_ENTRIES = 12, 300
 NUMBER = re.compile(r"\d+(?:\.\d+)?")

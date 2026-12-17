@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -32,11 +33,12 @@ from .desktop import IS_WINDOWS, apps, kwin, part, settings
 from .providers.base import ProviderError
 from .instant import harmless
 from .learned import IGNORE, Memory, shape
-from .linux.names import same_name
+from .linux.names import Item, Seen, same_name
 from .safety.gate import Verdict
-from . import everyday
-from .safety.plain import DELICATE, HARMLESS, SYSTEM_WINDOWS, named, plain, under
-from .sky import NOT_FOR_ME, Session, SkyBrain, notify, settle, tell, window_list
+from . import everyday, proof
+from .safety.known import Known, fingerprint
+from .safety.plain import CHOICES, DELICATE, HARMLESS, QUIET_ROLES, SYSTEM_WINDOWS, named, plain, under
+from .sky import NOT_FOR_ME, QUIET_S, Session, SkyBrain, notify, settle, tell, window_list
 from .types import Frame
 
 LIVE_PROMPT = """
@@ -58,7 +60,9 @@ Rules for live work:
 - While you watch and the change does not matter, reply only: watch "..."
 - The user can speak in the middle of your work. New words change or extend the task; do not start again from zero.
 - "still talking" means that the sentence is not complete. Prepare the steps that are already certain.
-- done "..." ends the task. Use 8 words or fewer, only the result. If you wrote it before you saw the result, you get one more look: write done again if it worked, or repair it.
+- done "..." ends the task. Use 8 words or fewer, only the result. When your steps finish the task, always end the same reply with settle and done: this computer compares the screen before and after. If it is not sure, you get one more look: write done again if it worked, or repair it.
+- A form: fill in everything and press its button in the same reply, then settle and done. Do not look at the form first: before the button is pressed, this computer checks that the fields, lists and boxes have your values. If not, it stops there and you look.
+- For check boxes and switches with a name always use set, not click. After choose, set and type, go on in the same reply.
 - Answer a dialog with a click on the named button. Never press Enter or space for it: you cannot see which button has the focus.
 - Never use watch to wait for the next request: new words of the user come to you by themselves. If nothing is asked (a test, a greeting, a command line), write done at once.
 - The same request again means: do it once more. Never answer that it is done already.
@@ -70,6 +74,7 @@ Rules for live work:
 ASKS = re.compile(r"\b(?:can|could|would) you\b|\bplease\b|\bi (?:want|need|would like)\b|^\W*(?:(?:oh|hey|ok|okay|and|now|then|so|also|just)\W+)*(?:open|show|go|"
                   r"click|press|tap|make|turn|set|put|change|switch|close|start|stop|find|search|look|play|pause|write|type|scroll|select|add|remove|"
                   r"create|move|enable|disable|take|get|give|bring|let'?s|do|save|zoom|mute|increase|decrease|lower|raise)\b", re.I)
+ADVERTS = re.compile(r"\b(?:newsletters?|marketing|adverts?|advertising|promotion\w*|special offers)\b", re.I)  # to switch these off harms nobody
 MAX_IMAGES = 90  # the API takes 100 for each request
 STRIP = 3  # pictures in the film strip
 WATCH_LIMIT_S = 30 * 60
@@ -165,6 +170,7 @@ class LiveBrain(SkyBrain):
     async def _remembered(self, w: Words, key: str, steps: list, checks: list) -> None:
         self.recipe, self.state, self.task = key, "work", w.text
         began, n = time.monotonic(), 0
+        self.base, self.did, self.active = await self._seen(), [], self.names.window if self.names is not None else ""
         for (cmd, app), check in zip(steps, checks):
             frame = self.ring.newest()
             error = ""
@@ -179,8 +185,14 @@ class LiveBrain(SkyBrain):
                 elif self.interrupted.is_set():
                     error = "stopped"
                 else:
-                    error = (await self.executor.execute(cmd, frame)).error
-                    n += cmd.verb in MUTATING
+                    step, view, error = self._step(cmd, frame), self.base, ""
+                    if step is not None and step.role not in QUIET_ROLES | CHOICES:
+                        error, view = await self._before_button()
+                        step = self._step(cmd, frame, view) or step
+                    if not error:
+                        error = (await self.executor.execute(cmd, frame)).error
+                        n += cmd.verb in MUTATING
+                        self._did(cmd, step, not error, view)
             if error:
                 self.print(f"from memory: {cmd.raw} failed: {error}")
                 self.feedback.append(f"I tried the steps that worked last time. {cmd.raw} failed: {error}. Look at the screen and go on from here.")
@@ -191,6 +203,13 @@ class LiveBrain(SkyBrain):
             w.done.append(f"{cmd.raw} (ok, from memory)")
         else:
             self.print(f"from memory: {len(steps)} steps in {(time.monotonic() - began) * 1000:.0f} ms")
+            self._last_dispatch_t = self.clock.now()
+            if self.inbox == [w] and (why := await self._prove()) and self.inbox == [w] and not self.interrupted.is_set() and not w.withdrawn:
+                self.inbox.clear()
+                self.confirmed += w.done
+                self._log("memory", steps=len(steps), ms=round((time.monotonic() - began) * 1000), error="", proof=why)
+                self._finish("done", self._proven(why))
+                return
             self.feedback.append("All steps that worked for this request last time ran again just now. If the picture shows the result, "
                                  "answer with done and the result. If something is wrong, repair it.")
         self._last_dispatch_t = self.clock.now()
@@ -375,7 +394,7 @@ class LiveBrain(SkyBrain):
     current: Words | None = None
 
     hands_off = staticmethod(lambda: float("inf"))  # time since the user's last key or click
-    POINTER = {"click", "double", "drag", "scroll", "hold", "tap", "when", "chase", "move", "choose"}
+    POINTER = {"click", "double", "drag", "scroll", "hold", "tap", "when", "chase", "move", "choose", "set"}
     running = ""  # verb of the command that runs now
 
     def user_input(self, kind: str) -> None:
@@ -452,6 +471,9 @@ class LiveBrain(SkyBrain):
                 gap = min(10.0, 0.15 * max(0, self.idle_looks - 8))
                 if self.video.changed_at > self.sent_change and time.monotonic() - self.looked_at >= gap:
                     return
+                if self.doubts and time.monotonic() - self.looked_at >= self.doubts[0]:
+                    self.still_for = self.doubts.pop(0)
+                    return
                 timeout = 0.01
             else:
                 timeout = None
@@ -461,6 +483,9 @@ class LiveBrain(SkyBrain):
                 pass
 
     looked_at = 0.0
+    DOUBT_S = (3.0, 10.0, 30.0)  # the last action should bring something, and nothing comes: look again after this time
+    doubts: list[float] = []
+    still_for = 0.0  # the running look came because nothing changed for so long
 
     async def _after_interrupt(self) -> None:
         """You took the mouse, or said stop."""
@@ -519,6 +544,8 @@ class LiveBrain(SkyBrain):
                         await asyncio.wait([self._reading], timeout=0.08)
                     # Never wait longer. A list from before the last action is wrong: a switch that is on now would stand there as off.
                     if self._current_names():
+                        if note := self._no_effect():
+                            self.feedback.append(note)
                         text = self._buttons()
                         if text != self.buttons:
                             self.buttons = text
@@ -527,7 +554,12 @@ class LiveBrain(SkyBrain):
             except Exception as exc:  # the picture alone is enough
                 self._log("windows_error", error=str(exc)[:200])
         if self.state == "watch":
-            lines.append(f"You watch for: {self.waiting_for!r}. The screen changed.")
+            if self.still_for:
+                lines.append(f"You watch for: {self.waiting_for!r}. Nothing changed for {self.still_for:.0f} s. If your last action should bring it, "
+                             "the action probably had no effect: do it again or in another way. If it only needs time, watch again.")
+            else:
+                lines.append(f"You watch for: {self.waiting_for!r}. The screen changed.")
+            self.still_for = 0.0
         if self.unseen_done:
             lines.append("You wrote done before you saw the result. If the last picture shows it, write done again. If not, repair it.")
         if self.rule_news:
@@ -556,7 +588,7 @@ class LiveBrain(SkyBrain):
         """Wait until the screen is still, and read the names of its buttons in that time."""
         if self.cfg.dry_run or self._last_dispatch_t is None:
             return
-        still = asyncio.ensure_future(asyncio.sleep(0) if self.last_verb == "settle" else super()._settle())  # Claude waited already
+        still = asyncio.ensure_future(asyncio.sleep(0) if self.last_verb == "settle" and not getattr(self.executor, "hurry", False) else super()._settle())  # Claude waited already
         began = float("-inf")
         try:
             while self.names is not None and not still.done():
@@ -571,6 +603,8 @@ class LiveBrain(SkyBrain):
             still.cancel()
 
     last_verb = ""
+    unseen_proof = False  # the last task ended without a look of Claude
+    checks = 0  # looks at the result in this task
     reported = 0
 
     async def _look(self) -> None:
@@ -599,14 +633,15 @@ class LiveBrain(SkyBrain):
             text += f"\nBefore the last picture: {len(zooms)} zoomed picture(s) from inspect. Never take coordinates from them."
         if self.state == "idle" and not self.inbox:
             return  # you took the words back
+        self.base, self.did = getattr(self.names, "seen", None) if self._current_names() else None, []
         self.reported = len(self.confirmed)
         self.before = self.state
         words, self.inbox = self.inbox, []
         if words:
             self.current = words[-1]
             self.task = " / ".join(w.text for w in words) if self.state == "idle" else f"{self.task} / {words[-1].text}"[-600:]
-            self.idle_looks, self.state, self.unseen_done = 0, "work", False
-            self.began = time.monotonic()
+            self.idle_looks, self.state, self.unseen_done, self.checks = 0, "work", False, 0
+            self.began, self.doubts = time.monotonic(), []
         self.sent_t, self.looked_at = frame.t, time.monotonic()
         self._done_summary, watching = None, None
         number = len(self.looks) + 1
@@ -634,8 +669,28 @@ class LiveBrain(SkyBrain):
                     assessment = asyncio.create_task(self._assess(cmd, self.ring.newest(), f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"))
                     assessments.append(assessment)
                 if cmd.verb in MUTATING:
+                    if not acted and self.base is None and self._reading is not None:  # the names came a little late
+                        await asyncio.wait([self._reading], timeout=0.2)
+                        self.base = getattr(self.names, "seen", None) if self._current_names() else None
                     acted += 1
+                step, n, view = self._step(cmd, frame), len(self.confirmed), self.base
+                why = ""
+                if step is not None and step.role not in QUIET_ROLES | CHOICES:  # a button
+                    why, view = await self._before_button()
+                    step = self._step(cmd, frame, view) or step
+                if why:
+                    self._skip = f"before the click on {step.name!r}: {why}; look again"
+                    assessment.cancel()
+                    self.confirmed.append(f"{cmd.as_written} (skipped: {self._skip})")
+                    self.print(f"  skipped: {self._skip}")
+                    continue
+                if self._known_now(cmd, step, view) and not assessment.done():
+                    assessment.cancel()
+                    assessment = asyncio.create_task(self._same_answer())
+                self.settling = cmd if cmd.verb == "settle" else None
+                self.executor.hurry = id(cmd) in quick
                 await self._dispatch(cmd, timing, frame, assessment)
+                self._did(cmd, step, len(self.confirmed) == n + 1 and self.confirmed[-1].endswith("(ok)"), view)
 
         job = asyncio.create_task(worker())
         assessments: list[asyncio.Task] = []
@@ -643,13 +698,21 @@ class LiveBrain(SkyBrain):
         self._skip = ""
         planned: list[str] = []  # of this reply
 
+        quick: set[int] = set()  # a settle before done: the check of the result waits by itself
+        last = None
+
         def handle(parsed: list) -> None:
-            nonlocal count, watching, first_at
+            nonlocal count, watching, first_at, last
             for p in parsed:
                 if isinstance(p, Rejected):
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     continue
                 count += 1
+                if p.verb == "done" and last is not None and last.verb == "settle":
+                    quick.add(id(last))
+                    if self.settling is last:
+                        self.executor.hurry = True
+                last = p
                 if p.verb == "watch":
                     watching = p.args["text"]
                     continue
@@ -705,10 +768,26 @@ class LiveBrain(SkyBrain):
         if summary is not None and self.inbox:  # a new request came during the check: go on with it
             self.unseen_done, self.state = False, "work"
             return
+        unseen, self.unseen_proof = self.unseen_proof, False
+        if unseen and summary is not None and count == 1 and not acted and not skipped:
+            self.feedback.append("You wrote done, but you did nothing for this new request. Do its steps now. "
+                                 "Only if the last picture itself shows the result, write done again")
+            self.state = "work"
+            return
         if summary is not None and not skipped:
-            if acted and not self.cfg.dry_run and not self.unseen_done:
+            if acted and not self.cfg.dry_run and self.checks < 3:  # each action needs a check, also one after a check
+                why = await self._prove()
+                if self.interrupted.is_set():
+                    return
+                if self.inbox:
+                    self.state = "work"
+                    return
+                if why:
+                    self._finish("done", self._proven(why) and summary)
+                    return
                 self.print(f"done, checking: {summary}")
                 self.unseen_done, self.state = True, "work"
+                self.checks += 1
                 await self._settle()
                 return
             self._finish("done", summary)
@@ -728,6 +807,8 @@ class LiveBrain(SkyBrain):
             if self.state != "watch":
                 self.print(f"watching: {watching}")
             self.state, self.waiting_for = "watch", watching
+            if acted or self.before == "work":
+                self.doubts = list(self.DOUBT_S) if not rules else []
             if acted:
                 await self._settle()
             return
@@ -769,13 +850,191 @@ class LiveBrain(SkyBrain):
             self.memory.forget(self.recipe)  # Claude had to repair it
             self.recipe, self.trace_ok = None, False
 
+    # -------------------------------------------------------------------- result
+    base: Seen | None = None  # the window when Claude decided
+    did: list[tuple] = []  # (command, what was under the click, it worked, the window just before) since then
+    settling = None
+    NOWHERE = Item("button", "", -1e6, -1e6, 0, 0)
+
+    async def _seen(self, typed: tuple[str, ...] = ()) -> Seen | None:
+        look = getattr(self.names, "look", None)
+        return await asyncio.to_thread(look, typed) if look is not None and not self.cfg.dry_run else None
+
+    def _step(self, cmd, frame: Frame, view: Seen | None = None) -> Item | None:
+        """What this click presses, in this reading or as the window was when Claude decided. None: no click, or not known."""
+        view = view or self.base
+        if view is None:
+            return None
+        if cmd.verb == "click" and cmd.args.get("button", "left") == "left":
+            return under(list(view.items), *Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
+        if cmd.verb == "tap" and len(cmd.args.get("texts") or ()) == 1:
+            hits = [i for i in view.items if same_name(i.name, cmd.args["text"])]
+            return hits[0] if len(hits) == 1 else self.NOWHERE
+        return None
+
+    def _did(self, cmd, step: Item | None, ok: bool, view: Seen | None) -> None:
+        if cmd.verb in MUTATING:
+            self.did.append((cmd, step, ok, view))
+
+    def _entered(self) -> tuple[tuple[str, ...], dict[str, str], list[str]]:
+        """(texts, switches, options) since the last button or key."""
+        typed, switches, options = [], {}, []
+        for cmd, step, _ok, _view in self.did:
+            if cmd.verb == "type" and "\n" not in cmd.args["text"]:
+                typed.append(cmd.args["text"])
+            elif cmd.verb == "set":
+                switches[cmd.args["text"]] = cmd.args["state"]
+            elif cmd.verb == "choose":
+                options.append(cmd.args["text"])
+            elif cmd.verb == "click" and step is not None and step.role == "radio button" and step.state:
+                switches[step.name] = "on"
+            elif cmd.verb == "click" and step is not None and step.role in CHOICES and step.state and step.role != "radio button":
+                was = switches.get(step.name, step.state)
+                switches[step.name] = was if cmd.args.get("count", 1) % 2 == 0 else {"on": "off", "off": "on"}[was]
+            elif step is None or step.role not in QUIET_ROLES | CHOICES:
+                typed, switches, options = [], {}, []
+        return tuple(dict.fromkeys(t for t in typed if t.strip())), switches, options
+
+    async def _before_button(self) -> tuple[str, Seen | None]:
+        """Is what this reply entered really there? (Empty or what is wrong, the window as it is now)."""
+        typed, switches, options = self._entered()
+        if self.base is None or not self.did:
+            return "", self.base
+        last = next(((cmd, step, view) for cmd, step, _ok, view in reversed(self.did) if cmd.verb == "click" and proof.steps(step)), None)
+        end, why = time.monotonic() + 0.4, ""
+        while not self.interrupted.is_set():
+            seen = await self._seen(typed)
+            if seen is None or seen.window != self.base.window:
+                return "", seen  # not known here: the guards of the click itself have to do
+            lists = [i.state.lower() for i in seen.items if i.role == "combo box" and i.state]
+            names = Counter(i.name for i in seen.items)
+            states = {i.name: i.state for i in seen.items if i.state in {"on", "off"} and names[i.name] == 1}
+            why = next((f"{t[:40]!r} is in no text field" for t, there in zip(typed, seen.typed) if seen.fields and not there), "") \
+                or next((f"{n!r} is not {s}" for n, s in switches.items() if states.get(n, s) != s), "") \
+                or next((f"no list shows {o!r}" for o in options if lists and not any(x.startswith(o.lower()) for x in lists)), "")
+            counted = last is None or proof.stepped(last[2], seen, last[1], last[0].args.get("count", 1))
+            if not why and counted or time.monotonic() > end:
+                return why, seen  # a number that did not change is no error here, but then there is no proof later
+            await asyncio.sleep(0.03)
+        return why, None
+
+    def _evidence(self):
+        """(texts that were typed, a function from the window now to a proof), or None if only Claude can judge it."""
+        steps = self.did
+        if not steps or self.cfg.dry_run or not all(ok for _, _, ok, _ in steps):
+            return None
+        if all(cmd.verb in {"system", "window"} for cmd, *_ in steps):
+            return (), None  # the desktop itself said that it did it
+        before, pressed, typed, switches = self.base, [], [], []
+        if before is None:
+            return None
+        for cmd, step, _ok, view in steps:
+            if cmd.verb == "type" and "\n" not in cmd.args["text"]:
+                typed.append(cmd.args["text"])
+            elif cmd.verb == "set":
+                switches.append((cmd.args["text"], cmd.args["state"]))
+            elif cmd.verb == "choose" or step is not None and step.role in QUIET_ROLES | CHOICES:
+                switches.append(("", ""))  # entered something; the button that follows has to bring the proof
+            elif step is not None and view is not None and (cmd.args.get("count", 1) == 1 or proof.steps(step)):
+                pressed.append((step, cmd.args.get("count", 1), view))
+                continue
+            else:
+                return None
+            if pressed:
+                pressed.append(None)  # something was entered after a button
+        if pressed:
+            presses = [p for p in pressed if p]
+            items = [p[0] for p in presses]
+            if len(presses) > 1 and len({i.name for i in items}) == 1 and not typed and not switches:
+                return (), lambda now: proof.rows_gone(before, now, items)
+            button, count, view = presses[-1]
+            if pressed[-1] is None or not all(proof.led_to(a, b) for a, b in zip(presses, presses[1:])):
+                return None
+            return (), lambda now: proof.stepped(view, now, button, count) or count == 1 and proof.message(view, now, button) or ""
+        if typed and not switches:
+            texts = tuple(dict.fromkeys(t for t in typed if t.strip()))
+            return texts, lambda now: "the text is in the field" if now.window == before.window and now.typed and all(now.typed) else ""
+        if switches and not typed and ("", "") not in switches:
+            return (), lambda now: proof.switched(before, now, switches)
+        return None
+
+    async def _prove(self) -> str:
+        """Compare the window before and after the steps, until there is a proof or the screen is still. Empty: Claude has to look."""
+        found = self._evidence()
+        if found is None:
+            return ""
+        typed, judge = found
+        if judge is None:
+            return "the desktop did it"
+        last = self.executor.last_action or (time.monotonic(),) * 2
+        end = time.monotonic() + 1.2
+        while time.monotonic() < end and not self.interrupted.is_set() and not self.killswitch.stopped:
+            mark = self.video.changed_at
+            now = await self._seen(typed)
+            if now is not None and now.t >= last[1] and (why := judge(now)):
+                return why
+            since, quiet = time.monotonic() - last[1], self.video.quiet_for()
+            if mark == self.video.changed_at and quiet >= QUIET_S and since >= (QUIET_S if mark > last[0] else 0.6):
+                return ""
+            pause = time.monotonic() + 0.03
+            while self.video.changed_at == mark and time.monotonic() < pause:
+                await asyncio.sleep(0.004)
+        return ""
+
+    def _no_effect(self) -> str:
+        """The last step pressed a button, and the window says exactly the same as before. Claude likes to believe that it worked."""
+        now = getattr(self.names, "seen", None)
+        if not self.did or now is None:
+            return ""
+        _cmd, step, ok, view = self.did[-1]
+        if not ok or view is None or step is None or not step.name or step.role in QUIET_ROLES | CHOICES or now.t <= view.t:
+            return ""
+        same = (now.window, now.items, now.texts, now.dialogs) == (view.window, view.items, view.texts, view.dialogs)
+        return f"After the click on {step.name!r} no text and no button in the window changed so far. Do not report success unless you can see it" if same else ""
+
+    def _proven(self, why: str) -> str:
+        self.print(f"checked here: {why}")
+        self._log("proof", why=why)
+        self.feedback.append(f"The task before this one is over; this computer saw its result ({why}). The screen can be another one since then. "
+                             "If the user asks for the same again, do all steps again")
+        self.unseen_proof = True
+        return why
+
     # -------------------------------------------------------------------- safety
+    known: Known | None = None  # answers of the second model that are still true
+
+    @staticmethod
+    async def _same_answer() -> Verdict:
+        return Verdict("allow", "", 0.0, 0.0, "checked before, same window")
+
+    def _known_now(self, cmd, step: Item | None, view: Seen | None) -> bool:
+        """The button came with an earlier step of this reply, so its window was not known when the question was asked."""
+        if self.known is None or view is None or step is None or cmd.args.get("button", "left") != "left" \
+                or not (cmd.verb == "click" or cmd.verb == "tap" and len(cmd.args["texts"]) == 1):
+            return False
+        return self.known.has(fingerprint(view.items, view.place, [step.name], f"{cmd.verb} {cmd.args.get('count', 1)} ", self.task))
+
+    def _question(self, cmd, what: Item | None) -> str | None:
+        """Fingerprint of a safety question that has the same answer next time, or None."""
+        names = self.names
+        if self.known is None or not self._current_names() or cmd.args.get("button", "left") != "left":
+            return None
+        if cmd.verb in {"click", "double"}:
+            pressed = [what.name] if what is not None else []
+        elif cmd.verb == "tap":
+            pressed = list(cmd.args["texts"])
+        elif cmd.verb == "set":
+            pressed = [cmd.args["text"]]
+        else:
+            return None
+        return fingerprint(names.items, names.place, pressed, f"{cmd.verb} {cmd.args.get('count', 1)} {cmd.args.get('state', '')}", self.task)
+
     async def _assess(self, cmd, frame: Frame, context: str, known: bool = False) -> Verdict:
         """Clear cases here, the rest by the second model."""
         if cmd.verb == "tap" and harmless(cmd.args["texts"]) and (known or all(
                 re.search(rf"(?<!\w){re.escape(t.lower())}(?!\w)", self.task.lower()) for t in cmd.args["texts"])):
             return Verdict("allow", "", 0.0, 0.0, "the user named these buttons" if not known else "worked before")
-        if cmd.verb in {"click", "double", "tap", "choose"}:
+        if cmd.verb in {"click", "double", "tap", "choose", "set"}:
             clear = await self._plain(cmd, frame)
             if "x" in cmd.args and self._current_names():  # no wait in between: the same names
                 item = under(self.names.items, *Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
@@ -795,7 +1054,14 @@ class LiveBrain(SkyBrain):
         elif cmd.verb == "tap" and self.names is not None and self.names.window == self.active and not SYSTEM_WINDOWS.search(self.names.place) \
                 and all(HARMLESS.fullmatch(t.strip()) and len(t) > 1 for t in cmd.args["texts"]):
             return Verdict("allow", "", 0.0, 0.0, "known harmless")  # a tab of a web page has often no name in the list
-        return await self.gate.assess(cmd, frame, context)
+        # After an earlier step of the same reply the window can be another one: then ask.
+        key = None if cmd.verb != "click" and "They run before the next action" in context else self._question(cmd, what)
+        if self.known is not None and self.known.has(key):
+            return await self._same_answer()
+        verdict = await self.gate.assess(cmd, frame, context)
+        if self.known is not None and verdict.action == "allow" and verdict.risk == 0.0 and not verdict.backend.startswith("local"):
+            self.known.add(key)
+        return verdict
 
     async def _other_button(self, cmd, frame: Frame) -> bool:
         """An action of the same reply changed this place: "Next" can be "Pay now" now."""
@@ -827,6 +1093,10 @@ class LiveBrain(SkyBrain):
             await asyncio.wait([self._reading], timeout=0.3)
         if not self._current_names():
             return False
+        if cmd.verb == "set":
+            hits = [i for i in names.items if i.state in {"on", "off"} and same_name(i.name, cmd.args["text"])]
+            return len(hits) == 1 and (hits[0].state == cmd.args["state"] or plain(hits[0], names.place)
+                                       or cmd.args["state"] == "off" and bool(ADVERTS.search(hits[0].name)) and not SYSTEM_WINDOWS.search(names.place))
         if cmd.verb == "tap":
             hits = [[i for i in names.items if same_name(i.name, t)] for t in cmd.args["texts"]]
             return all(len(h) == 1 and plain(h[0], names.place) for h in hits)
@@ -919,6 +1189,7 @@ class LiveSession(Session):
         self.brain.names, self.brain.guess = self.names, guess
         if cfg.learn and self.live:
             self.brain.memory = Memory(Path(cfg.data_dir).expanduser() / "learned.json")
+            self.brain.known = Known(Path(cfg.data_dir).expanduser() / "safe.json")
         self.brain.open(self.provider, self.system, self)
         self.brain.talk = self._first
         loop = asyncio.get_running_loop()
