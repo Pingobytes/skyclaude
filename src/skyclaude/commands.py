@@ -43,7 +43,8 @@ VERBS = {
 #   pick N                             press button N of the page part that is not in the picture
 #   keep "click ..." [SECONDS] [at X Y]   this computer keeps clicking things like the one at X Y, or a small local model does it
 #   watch "text"                       live mode: nothing to do until the screen changes
-SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick", "keep"}
+#   expect "SITUATION" press "MEANING"|nothing|ask   a small local model recognises the situation and presses the button that means this
+SKY_VERBS = {"expect", "open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick", "keep"}
 WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "close", "left", "right", "top", "bottom",
                 "top-left", "top-right", "bottom-left", "bottom-right"}
 SYSTEM = {  # what -> allowed values
@@ -196,6 +197,11 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if at and not in_bounds(*at):
             return bad("keep: outside screenshot")
         return Command("keep", {"text": m[1], "seconds": max(1, min(int(m[2] or 20), MAX_KEEP_S)), "at": at}, raw, index)
+    if verb == "expect":
+        m = re.fullmatch(r'"([^"]{4,160})"\s+(?:press\s+"([^"]{1,80})"|press\s+(nothing|ask)|(nothing|ask))', rest, re.I)
+        if not m or not m[1].isprintable():
+            return bad('use: expect "SITUATION" press "WHAT THE BUTTON MEANS" | expect "SITUATION" nothing | expect "SITUATION" ask') if rest[:1] == '"' else None
+        return Command("expect", {"when": m[1], "press": m[2] or (m[3] or m[4]).lower()}, raw, index)
     if verb == "whenever":
         if re.match(r"dismiss\b", rest, re.I):  # any pop-up that gets in the way
             m = re.fullmatch(r'dismiss(?:\s+with\s+"([^"]{2,60})")?(?:\s+click)?', rest, re.I)

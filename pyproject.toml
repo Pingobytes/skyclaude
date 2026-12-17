@@ -100,7 +100,7 @@ skyclaude = "skyclaude.sky:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-skyclaude = ["bench_popups.json", "linux/*.svg", "windows/*.ico"]
+skyclaude = ["bench_popups.json", "bench_events.json", "linux/*.svg", "windows/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

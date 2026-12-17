@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import random
 import re
@@ -303,6 +304,57 @@ async def surprises(args, cfg) -> dict:
         await session.stop()
 
 
+async def events(args, cfg) -> dict:
+    """Claude hears a request, then things appear that nobody told it about (bench_events.json, written apart from the code).
+    The small local model must react, or leave it alone."""
+    from .sky_live import LiveSession
+
+    goals = json.loads(WINDOW.with_name("bench_events.json").read_text())
+    session = LiveSession(cfg, live=True, quiet=not args.verbose)
+    win, times, claude, missed, wrong, left, clicked = None, [], [], [], [], 0, 0
+    try:
+        await session.start()
+        win = await Window().open()
+        await asyncio.sleep(0.8)
+        for g in random.Random(args.seed).sample(goals, min(args.events, len(goals))):
+            session.plan(g["goal"] + " (The messages come in this test window. Nothing has come yet.)", [])
+            with contextlib.suppress(TimeoutError):
+                await _until(lambda: session.brain.state == "watch", 25)
+            await asyncio.sleep(0.5)
+            if args.verbose:
+                print("LINES", g["goal"], [(n.when, n.press) for n in session.executor.reactor.lines.values()] if session.executor.reactor else None)
+            for e in random.sample(g["events"], len(g["events"])):
+                before = session.executor.reactor.count if session.executor.reactor else 0
+                win.send("surprise " + json.dumps(e))
+                button = e["answer"] not in {"nothing", "ask"}
+                clicked += button
+                try:
+                    got = await win.wait("popup", 8 if button else 4, whole=True)
+                except TimeoutError:
+                    got = None
+                await asyncio.sleep(0.15)  # the click comes before the report
+                local = session.executor.reactor is not None and session.executor.reactor.count > before
+                if got is None:
+                    missed += [[e["answer"], *e["buttons"]]] if button else []
+                    left += not button
+                    win.send("clear")
+                else:
+                    ms = (got["pressed"] - got["popup"]) * 1000
+                    if got["button"] in {e["answer"], *e["also_ok"]}:
+                        (times if local else claude).append(ms)
+                    else:
+                        wrong.append({"by": "local" if local else "Claude", "button": got["button"], "right": e["answer"], "text": e["text"][:80], "goal": g["goal"]})
+                await asyncio.sleep(1.2)
+            session.brain.stop_job()
+            await asyncio.sleep(0.5)
+        return {"events": 3 * min(args.events, len(goals)), "with_a_button": clicked, "local_ms": stats(times) if times else None, "local_within_500_ms": sum(t <= 500 for t in times),
+                "claude_ms": stats(claude) if claude else None, "rightly_left_alone": left, "missed": missed, "wrong": wrong}
+    finally:
+        if win is not None:
+            await win.close()
+        await session.stop()
+
+
 async def fast_hand(args, cfg) -> dict:
     """The click test with one order of Claude (`keep`): Claude shows one square, or with --aim the small local model looks
     for it. `when` and `chase` are forbidden."""
@@ -453,6 +505,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--live", type=int, default=0, metavar="SECONDS", help="only test Claude itself on the live stream: notice a change, then the click test")
     p.add_argument("--popups", type=int, default=0, metavar="N", help="only test the whenever rules: Claude hears the request once, then N pop-ups come")
     p.add_argument("--chain", type=int, default=0, metavar="N", help="only test N different buttons in a row, then the same request from memory")
+    p.add_argument("--events", type=int, default=0, metavar="N", help="only test N requests with 3 unforeseen events each (at most 40; needs `skyclaude quick install`)")
+    p.add_argument("--seed", type=int, default=1, help="which requests (with --events)")
     p.add_argument("--surprise", type=int, default=0, metavar="N", help="only test N pop-ups with texts that nobody foresaw (at most 60)")
     p.add_argument("--hand", type=int, default=0, metavar="SECONDS", help="only the click test with one order of Claude")
     p.add_argument("--aim", action="store_true", help="with --hand: the small local model aims (skyclaude hand install)")
@@ -462,11 +516,11 @@ def main(argv: list[str]) -> int:
     p.add_argument("--verbose", action="store_true", help="show the commands (with --live)")
     args = p.parse_args(argv)
     try:
-        if args.live or args.popups or args.chain or args.surprise or args.hand:
+        if args.live or args.popups or args.chain or args.surprise or args.hand or args.events:
             cfg = load_config(args.config)
             if args.model:
                 cfg.provider = f"claude-code:{args.model}"
-            out = asyncio.run(surprises(args, cfg) if args.surprise else fast_hand(args, cfg) if args.hand else chain(args, cfg) if args.chain else popups(args, cfg) if args.popups else live_claude(args, cfg))
+            out = asyncio.run(events(args, cfg) if args.events else surprises(args, cfg) if args.surprise else fast_hand(args, cfg) if args.hand else chain(args, cfg) if args.chain else popups(args, cfg) if args.popups else live_claude(args, cfg))
         else:
             out = asyncio.run(run(args))
     except (RuntimeError, OSError, TimeoutError) as exc:

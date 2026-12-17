@@ -75,6 +75,7 @@ class Eyes:
     size: tuple[int, int] = (0, 0)
     rules: dict[int, Rule] = field(default_factory=dict)
     error: str = ""
+    on_news: Callable[[dict], None] | None = None  # something new is on the screen (react.py)
     on_stop: Callable[[str], None] | None = None  # it died while rules were armed
 
     def __post_init__(self) -> None:
@@ -128,6 +129,9 @@ class Eyes:
                 if rule is not None:
                     rule.read = msg.get("text", "")
                     rule.fire(*at)
+            elif "news" in msg:
+                if self.on_news is not None:
+                    self.on_news(msg["news"])
             elif "found" in msg:
                 asked = self._asked.pop(msg["found"], None)
                 if asked is not None:
@@ -155,6 +159,11 @@ class Eyes:
 
     def _tell(self) -> None:
         self.send(rules=[{"id": r.id, "text": r.text, "with": r.near, "label": r.label, **pattern(r.text)} for r in self.rules.values()])
+
+    def tell_news(self, to: Callable[[dict], None] | None) -> None:
+        """Call this with everything that appears from now on."""
+        self.on_news = to
+        self.send(news=to is not None)
 
     def again(self, rule: Rule) -> None:
         """Look for it once more, also if it did not change."""

@@ -1,7 +1,7 @@
 """Full-screen target for `skyclaude bench`. Runs in the system Python (PySide6).
 
 stdin: "go DELAY_MS" changes the color after the delay, "spin MS" animates,
-"wizard A|B|C" shows one page for each name, "popup" opens a pop-up with two buttons, "surprise JSON" one from bench_popups.json, "squares MS" is the click test: one square, click it, the next appears. "quit" ends. stdout, one JSON line each, t = time.monotonic:
+"wizard A|B|C" shows one page for each name, "popup" opens a pop-up with two buttons, "surprise JSON" one from bench_popups.json, "clear" closes it, "squares MS" is the click test: one square, click it, the next appears. "quit" ends. stdout, one JSON line each, t = time.monotonic:
 {"ready": t}, {"flip": t} (color set, before it is painted), {"press": t}, {"painted": n}, {"popup": t, "button": name} (pop-up shown at t), {"pressed": t}.
 """
 import json
@@ -26,6 +26,7 @@ class Target(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.on, self.shade, self.painted, self.until = False, 0, 0, 0.0
+        self.shown = None
         self.square, self.hits, self.misses = None, 0, 0
         self.setWindowTitle("SkyClaude speed test")
         self.order.connect(self.obey)
@@ -50,6 +51,9 @@ class Target(QtWidgets.QWidget):
             self.pop_up()
         elif word == "surprise":
             self.surprise(json.loads(arg))
+        elif word == "clear" and self.shown is not None:
+            self.shown.accept()
+            self.shown = None
         elif word == "quit":
             QtWidgets.QApplication.quit()
 
@@ -103,7 +107,7 @@ class Target(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(8000, box.close)
 
     def surprise(self, p):
-        box = QtWidgets.QDialog(self)
+        box = self.shown = QtWidgets.QDialog(self)
         box.setWindowTitle(p["title"])
         rows = QtWidgets.QVBoxLayout(box)
         text = QtWidgets.QLabel(p["text"], wordWrap=True)

@@ -369,6 +369,10 @@ class LiveBrain(SkyBrain):
 
     rule_news: list[str] = []
 
+    def _expects(self) -> bool:
+        reactor = getattr(self.executor, "reactor", None)
+        return bool(reactor is not None and reactor.lines)
+
     def rule_fired(self, rule, args: dict, ms: float, error: str = "") -> None:
         """In the event loop, after a `whenever` rule reacted."""
         what = {"click": "clicked", "press": "pressed", "say": "told the user"}[args["do"]]
@@ -385,7 +389,9 @@ class LiveBrain(SkyBrain):
 
     def eyes_stopped(self, why: str) -> None:
         self.print(why)
-        self.feedback.append(f"{why}: the whenever rules do not work now. Watch and act yourself.")
+        if hasattr(self.executor, "forget_lines"):
+            self.executor.forget_lines()
+        self.feedback.append(f"{why}: the whenever rules and expect lines do not work now. Watch and act yourself.")
         if self.state == "watch":
             self.state = "work"
             self.wake.set()
@@ -401,6 +407,7 @@ class LiveBrain(SkyBrain):
         self.inbox.append(words)
         if hasattr(self.executor, "warm_hand"):
             self.executor.warm_hand(words.text)
+            self.executor.warm_quick()
         self._read_names()
         self.wake.set()
         return self.job
@@ -452,6 +459,8 @@ class LiveBrain(SkyBrain):
         eyes = getattr(self.video, "eyes", None)
         if eyes is not None and (done := [r for r in eyes.rules.values() if not r.once]):
             eyes.disarm(*done)
+        if hasattr(self.executor, "forget_lines"):
+            self.executor.forget_lines()
         if status == "done" and self.job is not None and not self.job.done():
             try:
                 self._learn()
@@ -643,6 +652,7 @@ class LiveBrain(SkyBrain):
     last_verb = ""
     unseen_proof = False  # the last task ended without a look of Claude
     checks = 0  # looks at the result in this task
+    sure_it_ends = False  # it wrote done twice although lines of `expect` wait
     reported = 0
 
     async def _look(self) -> None:
@@ -678,7 +688,7 @@ class LiveBrain(SkyBrain):
         if words:
             self.current = words[-1]
             self.task = " / ".join(w.text for w in words) if self.state == "idle" else f"{self.task} / {words[-1].text}"[-600:]
-            self.idle_looks, self.state, self.unseen_done, self.checks = 0, "work", False, 0
+            self.idle_looks, self.state, self.unseen_done, self.checks, self.sure_it_ends = 0, "work", False, 0, False
             self.began, self.doubts = time.monotonic(), []
         self.sent_t, self.looked_at = frame.t, time.monotonic()
         self._done_summary, watching = None, None
@@ -816,6 +826,11 @@ class LiveBrain(SkyBrain):
                                  "Only if the last picture itself shows the result, write done again")
             self.state = "work"
             return
+        if summary is not None and not skipped and self._expects() and not self.sure_it_ends:
+            self.sure_it_ends, self.state = True, "work"  # "if my mother calls, pick up": one missed call is not the end
+            self.feedback.append("done would end your expect lines, and nobody watches any more. If the same request can still bring another message, call, round or question, "
+                                 "write watch. Waiting for the user is also watch. Write done again only if the whole request is finished")
+            return
         if summary is not None and not skipped:
             if acted and not self.cfg.dry_run and self.checks < 3:  # each action needs a check, also one after a check
                 why = await self._prove()
@@ -836,7 +851,7 @@ class LiveBrain(SkyBrain):
             return
         self.unseen_done = False
         eyes = getattr(self.video, "eyes", None)
-        rules = eyes is not None and any(not r.once for r in eyes.rules.values())
+        rules = eyes is not None and any(not r.once for r in eyes.rules.values()) or self._expects()
         if watching is None and not acted and rules:
             watching = self.waiting_for or "the rules"  # they work; Claude has nothing to add now
         if acted and self.before == "watch" and eyes is not None and not rules:
@@ -848,7 +863,7 @@ class LiveBrain(SkyBrain):
             self.idle_looks = 0 if acted else self.idle_looks + 1
             if self.state != "watch":
                 self.print(f"watching: {watching}")
-            self.state, self.waiting_for = "watch", watching
+            self.state, self.waiting_for, self.sure_it_ends = "watch", watching, False
             if acted or self.before == "work":
                 self.doubts = list(self.DOUBT_S) if not rules else []
             if acted:
@@ -1245,6 +1260,7 @@ class LiveSession(Session):
         loop = asyncio.get_running_loop()
         self.executor.user_idle = self.monitor.idle_for
         self.executor.on_rule = lambda *a: loop.call_soon_threadsafe(self.brain.rule_fired, *a)
+        self.executor.on_decision = lambda what: loop.call_soon_threadsafe(lambda: self.brain._log("expect", **what))
         if self.eyes is not None:
             self.eyes.on_stop = lambda why: loop.call_soon_threadsafe(self.brain.eyes_stopped, why)
         self.loop = asyncio.create_task(self.brain.live())

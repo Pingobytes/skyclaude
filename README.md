@@ -116,6 +116,16 @@ skyclaude hand install    # asks first; skyclaude hand remove deletes it
 
 This downloads [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) (Steelman Labs, Apache-2.0) and PyTorch, 13 GB on the disk. It needs an NVIDIA card with 4 GB free, 6 GB of free memory, `git` and `uv`. The model runs only on this computer, in its own process without network and without access to your files. It loads when a request needs it (about 15 s) and goes away after five minutes. It is good at words, numbers and single things. It is bad at two shapes that are nearly the same: of the clicks on "the yellow square" among yellow circles, a third was wrong.
 
+### Optional: the quick mind
+
+```bash
+skyclaude quick install    # asks first; skyclaude quick remove deletes it
+```
+
+Claude needs 2 to 3 seconds for a change that no rule covers. With the quick mind, Claude thinks once, before, and writes lines such as `expect "the database is down" press "sound the alarm"`. When something new appears, a small local model recognises the situation and presses the button that means this. In a test with 40 requests and 120 events on a private desktop, it made 30 of the 66 needed clicks itself, each in 0.20 to 0.47 s (median 0.24 s), and one wrong click. Claude or its label rules took the rest, with a median of 1.8 s. The test was also used during development, so expect somewhat less.
+
+The model is [qev-0.8b](https://huggingface.co/Labqoat/qev-0.8b) (Labqoat, Apache-2.0), run by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT, Vulkan): 0.9 GB on the disk, 1.3 GB on the graphics card, 4 GB of free memory to start. It runs on Linux in its own process without network and without access to your files, and goes away after ten minutes without a question. It recognises; it does not think. It cannot count, compare, judge or know facts, so these cases stay with Claude. If a window is about money, passwords, permission or deletion and Claude's line does not say so, the click waits for Claude, too.
+
 ## Safety and privacy
 
 **It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. It asks you, in plain words, only if a step would:
@@ -145,6 +155,7 @@ skyclaude --text "..."    one request, then exit
 skyclaude --dry-run       plan only, no mouse or keyboard
 skyclaude --forget        delete the remembered requests
 skyclaude hand install    the optional model for fast clicks (Linux, NVIDIA)
+skyclaude quick install   the optional model for fast reactions (Linux)
 skyclaude doctor          check what is missing
 skyclaude bench           measure the speed on this computer (Linux)
 ```
@@ -172,6 +183,8 @@ flowchart LR
     I -->|no| C[Claude, one open conversation]
     S[Screen as live video] --> C
     S --> R[Local rules and reflexes] --> E
+    S --> Q[Quick mind: which expected situation is this?] --> E
+    C -->|expect| Q
     C -->|one command per line| G[Safety check] --> E
     E --> S
 ```
@@ -187,7 +200,7 @@ flowchart LR
 
 - On Linux, KDE Plasma 6 on Wayland only. macOS is not supported. One screen at a time (on Windows the main one; `display` in the config chooses another).
 - On Windows, SkyClaude cannot use a window that runs as administrator. Windows does not allow it.
-- Claude sees single pictures, about one each 0.7 s. Only the local rules react at video speed.
+- Claude sees single pictures, about one each 0.7 s. Only the local rules and the quick mind react faster.
 - The quick local steps know English only. In tests with requests that the rules had not seen, 9 to 22 of 100 ran completely on the computer, most of them everyday controls. The rest needs Claude.
 - Claude needs 0.6 s or more for its first word. No setting makes that shorter.
 - Each request uses your Claude plan. An open microphone uses more of it than typed requests.
@@ -204,7 +217,7 @@ uv pip install --python .venv/bin/python -e ".[eyes,dev]"
 
 ## Credits
 
-SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code). Three ideas come from other open projects of this kind, again with own code: to read the whole page and press its buttons directly ([opensky](https://github.com/Abhishek764/opensky), [swoop](https://github.com/kareem-g/swoop), [paraglide](https://github.com/priyanshusaini105/paraglide)), that a small local model can aim while a large one plans ([Dexter](https://github.com/Steelman-Labs/dexter), [openskydive](https://github.com/vipulgote1999/openskydive)), and the pointer that glides to each click ([joyride](https://github.com/fundotinc/joyride), [localdive](https://github.com/EschatiaLabs/localdive)).
+SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code). Four ideas come from other open projects of this kind, again with own code: to read the whole page and press its buttons directly ([opensky](https://github.com/Abhishek764/opensky), [swoop](https://github.com/kareem-g/swoop), [paraglide](https://github.com/priyanshusaini105/paraglide)), that a small local model can aim while a large one plans ([Dexter](https://github.com/Steelman-Labs/dexter), [openskydive](https://github.com/vipulgote1999/openskydive)), that a decision model can react to what was planned before (localdive, [DeskDive](https://github.com/lymvista/DeskDive)), and the pointer that glides to each click ([joyride](https://github.com/fundotinc/joyride), [localdive](https://github.com/EschatiaLabs/localdive)).
 
 Also used: [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Model2Vec](https://github.com/MinishLab/model2vec), [Tesseract](https://github.com/tesseract-ocr/tesseract).
 

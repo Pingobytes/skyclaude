@@ -205,6 +205,15 @@ def dialogs() -> list[dict]:
         "x: w.frameGeometry.x, y: w.frameGeometry.y, w: w.frameGeometry.width, h: w.frameGeometry.height}))")
 
 
+def title_at(x: float, y: float) -> dict | None:
+    """{title, top: where its content begins} of the topmost window at this place."""
+    return evaluate(
+        "(w => w ? {title: String(w.caption), top: w.clientGeometry.y} : null)(workspace.stackingOrder.filter(w => !w.deleted && !w.minimized && !w.hidden && !w.desktopWindow && "
+        "!w.excludeFromCapture && "
+        f"w.frameGeometry.x <= {x:.0f} && {x:.0f} < w.frameGeometry.x + w.frameGeometry.width && w.frameGeometry.y <= {y:.0f} && {y:.0f} < w.frameGeometry.y + w.frameGeometry.height)"
+        ".slice(-1)[0])")
+
+
 def window_at(x: float, y: float) -> dict | None:
     """The topmost window at this place, dialogs and notifications too: {id, pid, note,
     closing: a window above it still fades out, below: ids of the windows under it}. Our own

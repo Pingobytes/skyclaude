@@ -384,3 +384,18 @@ def test_the_user_named_the_button():
                           ("Apply", "save it"), ("Send money", "send the message"), ("Allow", "allow it"), ("", "x"), ("Save changes", "change the color")):
         assert not named(name, request, page), name
     assert not named("Archive", "archive it", "org.kde.polkit-kde-authentication-agent-1 x")
+
+
+def test_done_does_not_end_waiting_expect_lines_at_once():
+    brain = make(['done "missed call; told you"', 'watch "calls"', 'done "really over"', 'done "really over"'])
+    brain.executor.reactor = SimpleNamespace(lines={"mother is calling": 1}, clear=lambda: None)
+
+    async def during(b):
+        while b.state != "watch":
+            await asyncio.sleep(0.01)
+        assert "end your expect lines" in b.talk.asked[1]
+        await asyncio.sleep(0.15)
+        b.video.show("#ffffff")
+
+    assert asyncio.run(run_job(brain, Words("if my mother calls, pick up"), during=during)) == ("done", "really over")
+    assert len(brain.talk.asked) == 4

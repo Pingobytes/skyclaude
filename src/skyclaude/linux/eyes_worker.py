@@ -2,8 +2,9 @@
 
 Runs in its own process, so that it never delays the video or the clicks.
 stdin, JSON lines: {"stream": {path, offset, w, h, slots}}, {"g": [seq, slot, t]} per picture,
-{"rules": [{"id", "text", "with", "label", "match", "soft"}]}, {"again": id}, {"forget": id}, {"find": n, "text": "..."}, {"read": 1}.
-stdout: {"ready": 1}, {"hit": [id, x, y, w, h, t, tries]}, {"found": n, "boxes": [...], "t": time of the picture}; pixels of the full-size picture.
+{"rules": [{"id", "text", "with", "label", "match", "soft"}]}, {"news": true} (say what is new), {"again": id}, {"forget": id}, {"find": n, "text": "..."}, {"read": 1}.
+stdout: {"ready": 1}, {"hit": [id, x, y, w, h, t, tries]}, {"found": n, "boxes": [...], "t": time of the picture},
+{"news": {"lines": [[text, [x, y, w, h]], ...], "labels": [...], "box": [...], "t": time of the picture}}; pixels of the full-size picture.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ SETTLE_S = 0.3  # a window that closes can flicker this long
 RETRY_S = 0.6  # the text is still there this long after a hit: say it again
 RETRIES = 3
 QUIET_S = 0.25  # nothing moved this long: read once more, in case the first look missed it
+TOGETHER_S = 0.5  # parts that appear within this time are one thing
 ZOOM_AREA = 900_000  # pixels; a larger change is read only once
 LOOKALIKE = str.maketrans({"|": "l", "1": "l", "i": "l", "0": "o", "’": "'", "…": " "})
 
@@ -124,6 +126,8 @@ class Eyes:
         self.rules: list[dict] = []
         self.page: list | None = None  # [picture, words, words at normal size] of the whole screen, for `find`
         self.read_as: dict[tuple, str] = {}  # place -> the label that fitted a rule for many texts
+        self.news = False
+        self.fresh: list[tuple] = []  # [(box, words, time)]: what appeared a moment ago
         self.hits: dict[int, list] = {}  # rule -> [[box, time, tries], ...], one for each place
 
     def words(self, gray, box, zoom: int = 1) -> list[tuple]:
@@ -228,7 +232,7 @@ class Eyes:
         return sorted(boxes, key=lambda b: b[2] * b[3])[:limit]
 
     def look(self, gray, t: float) -> None:
-        if not self.rules:
+        if not self.rules and not self.news:
             return
         boxes, first = self.changed(gray), self.seen is None
         if self.seen is None:
@@ -239,6 +243,9 @@ class Eyes:
             if w * h < ZOOM_AREA and not any(self.places(words, r, True) for r in self.rules):
                 words = self.words(gray, box, 2)  # nothing yet: look closer
             self.seen[y:y + h, x:x + w] = gray[y:y + h, x:x + w]
+            if self.news and not first:
+                now = time.monotonic()
+                self.fresh = [f for f in self.fresh if now - f[2] < TOGETHER_S and not _touch(f[0], box)] + [(box, words, now)]
             for rule in self.rules:
                 at = self.places(words, rule, not first and w * h < 0.5 * gray.size)
                 if not at and not rule.get("match") and " " in rule["text"] and self.locate(words, rule["text"].split()[-1], False):
@@ -261,6 +268,11 @@ class Eyes:
                 self.hit(rule, at[0], t)
                 for other in at[1:] if rule.get("match") else ():  # one click is enough for this pop-up
                     old.append([other, time.monotonic(), RETRIES])
+        if self.news and boxes and not first and any(f[1] for f in self.fresh):
+            words = [w for f in self.fresh for w in f[1]]
+            x, y = min(f[0][0] for f in self.fresh if f[1]), min(f[0][1] for f in self.fresh if f[1])
+            x2, y2 = max(f[0][0] + f[0][2] for f in self.fresh if f[1]), max(f[0][1] + f[0][3] for f in self.fresh if f[1])
+            self.emit(news={"lines": lines(words)[:60], "labels": labels(words)[:40], "box": [x, y, x2 - x, y2 - y], "t": t})
 
     def recheck(self, gray, t: float) -> None:
         """The quick look reads only small parts and can miss a word. This one
@@ -312,6 +324,20 @@ def labels(words: list[tuple]) -> list[tuple[str, tuple]]:
             continue
         x, y = row[0][1], min(w[2] for w in row)
         out.append((text.rstrip(".!… "), (x, y, row[-1][1] + row[-1][3] - x, max(w[2] + w[4] for w in row) - y)))
+    return out
+
+
+def lines(words: list[tuple]) -> list[tuple[str, tuple]]:
+    """All text, line by line from the top."""
+    rows: list[list[tuple]] = []
+    for w in sorted(words, key=lambda w: w[2] + w[4] / 2):
+        row = next((r for r in rows[-4:] if _same_line((0, *r[-1][1:]), (0, *w[1:]))), None)
+        rows.append([w]) if row is None else row.append(w)
+    out = []
+    for row in rows:
+        row.sort(key=lambda w: w[1])
+        x, y = row[0][1], min(w[2] for w in row)
+        out.append((" ".join(w[0] for w in row), (x, y, row[-1][1] + row[-1][3] - x, max(w[2] + w[4] for w in row) - y)))
     return out
 
 
@@ -385,6 +411,10 @@ def main() -> None:
                 eyes.rules, eyes.hits = msg["rules"], {k: v for k, v in eyes.hits.items() if k in keep}
                 if new:
                     eyes.seen = None  # it may be on the screen already
+            elif "news" in msg:
+                if msg["news"] and not eyes.news and not eyes.rules:
+                    eyes.seen = None if gray is None else gray.copy()  # what is there now is not new
+                eyes.news, eyes.fresh = msg["news"], []
             elif "forget" in msg:
                 eyes.hits.pop(msg["forget"], None)
             elif "again" in msg:

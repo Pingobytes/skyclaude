@@ -94,6 +94,16 @@ KEEP_PROMPT = '''keep "Click the blue square" SECONDS at X Y   (this computer cl
 '''
 HAND_PROMPT = '''keep "Click the number 37" SECONDS          (without an example: a small model on this computer looks for what you describe. For icons, pictures and things with several colors, not for two shapes that are nearly the same)
 '''
+EXPECT_PROMPT = '''expect "SITUATION" press "WHAT THE BUTTON MEANS" | expect "SITUATION" nothing | expect "SITUATION" ask
+   (a small model on this computer recognises the situation when something new appears and presses the right button in about 0.2 s; you need 3 s)
+   For every request that goes on or in which messages, questions, calls or choices can come whose exact words you do not know (games, quizzes with a strategy, calls, reminders, chats, watching something), write 2 to 8 of these lines first, at once, then go on or watch.
+   Example for "answer when Nadia calls, decline the others": expect "Nadia is calling" press "answer the call", then expect "somebody who is not Nadia is calling" press "decline the call", then watch "calls"
+   The model is literal and cannot think, count or know facts: do the thinking now. One concrete situation in each line, 3 to 14 words, no "if", "unless" or "or". Write the exception as its own line: expect "Nadia writes from her work address" nothing.
+   nothing: it belongs to the task but needs no click. ask: you want to look yourself (payment, deleting, terms, passwords, or it needs knowledge or arithmetic). What fits no line comes to you as always.
+   SITUATION is what the message says, in the words it will probably use, without the name of your task. Good: "the database is down". Bad: "the database is down on the server dashboard". MEANING: 1 to 5 words that are probably on the button.
+   whenever looks only at the label of a button, not at the message: a button that is right for one message and wrong for another needs expect.
+   done ends these lines. A request that goes on ("whenever", "watch", "for me", "during", "until", all games) is not done after one event: write watch again. done only if the user asked for one thing and it is finished.
+'''
 RULES = Path("~/.config/skyclaude/skyclaude.md")  # the user's own standing rules
 # A follow-up or a correction needs no name if SkyClaude worked a moment ago.
 CUE = re.compile(r"^\W*(?:no|nope|wait|undo|actually|instead|not (?:that|this)|(?:the|that) other|an?(?:nother)? (?:little|bit|lot)|"
@@ -235,6 +245,10 @@ class SkyGate(SafetyGate):
     def needs_risk_check(self, cmd: Command) -> bool:
         if cmd.verb == "whenever":
             return self.mode != "off" and cmd.args["do"] != "say" and cmd.args["text"] != commands.DISMISS  # only ways to say no
+        if cmd.verb == "expect":
+            from .linux.quick import SERIOUS
+
+            return self.mode != "off" and cmd.args["press"] not in {"nothing", "ask"} and bool(SERIOUS.search(f"{cmd.args['press']} {cmd.args['when']}"))
         if cmd.verb == "tap":  # without a chain it comes from the user's own words (instant.py)
             return self.mode != "off" and "texts" in cmd.args
         if cmd.verb == "window" and cmd.args["action"] == "close":
@@ -249,6 +263,15 @@ class SkyGate(SafetyGate):
         if cmd.verb == "type" and "\n" not in cmd.args["text"]:
             return False
         return super().needs_risk_check(cmd)
+
+
+def can_expect() -> bool:
+    """The small model for reactions is installed (linux/quick.py)."""
+    if IS_WINDOWS:
+        return False
+    from .linux import quick
+
+    return quick.installed()
 
 
 def can_keep() -> bool:
@@ -815,6 +838,67 @@ class SkyExecutor(Executor):
         if not hand.lock.locked():
             threading.Thread(target=load, name="skyclaude-hand", daemon=True).start()
 
+    quick = None  # linux/quick.py, loaded in 2 s when a request comes to Claude
+    reactor = None  # linux/react.py
+
+    def warm_quick(self) -> None:
+        if not self.live or not can_expect():
+            return
+        from .linux.quick import Quick
+
+        quick = SkyExecutor.quick = SkyExecutor.quick or Quick()
+        if quick.ready():
+            quick.rest()
+            return
+
+        def load() -> None:
+            try:
+                quick.start(lambda: self.killswitch.stopped)
+            except RuntimeError:
+                pass  # `expect` says why
+
+        threading.Thread(target=load, name="skyclaude-quick", daemon=True).start()
+
+    def forget_lines(self) -> None:
+        """The task is over."""
+        if self.reactor is not None and self.reactor.lines:
+            self.reactor.clear()
+            self.video.eyes.tell_news(None)
+
+    async def _expect(self, cmd: Command, frame) -> None:
+        """Claude thinks once, before. From then on this computer recognises the situation and reacts."""
+        from .linux.quick import Line, Quick, why_not
+        from .linux.react import News, Reactor
+
+        eyes = self.video.eyes
+        if eyes is None:
+            raise RuntimeError("no local text reader; watch and act yourself")
+        if not self.live:
+            return
+        quick = SkyExecutor.quick = SkyExecutor.quick or Quick()
+        if not quick.ready():
+            if why := why_not():
+                raise RuntimeError(f"{why}; watch and act yourself")
+            await asyncio.to_thread(quick.start, lambda: self.killswitch.stopped)
+
+        def click(x: float, y: float) -> None:
+            before = kwin.pointer()
+            self.backend.click_at(x, y)
+            self.backend.move_to(*before)
+
+        if self.reactor is None:
+            self._last_hit = self._last_hit or {"id": None, "below": [], "t": float("-inf"), "at": (0.0, 0.0), "checks": 0}
+            self.reactor = Reactor(quick, self.names, self._global, click, lambda: self.should_stop(), lambda: self.user_idle(), lambda *a: self.on_rule(*a), OWN, self._last_hit,
+                                   log=lambda **kw: self.on_decision(kw))
+        new = not self.reactor.lines
+        if len(self.reactor.lines) >= 16 and cmd.args["when"].lower() not in self.reactor.lines:
+            raise RuntimeError("too many lines")
+        self.reactor.add(Line(cmd.args["when"], cmd.args["press"]))
+        if new:
+            eyes.tell_news(lambda n: self.reactor.see(News([(t, tuple(b)) for t, b in n["lines"]], [(t, tuple(b)) for t, b in n["labels"]], tuple(n["box"]), n["t"])))
+
+    on_decision = staticmethod(lambda what: None)
+
     async def _keep(self, cmd: Command, frame) -> None:
         """Claude says what, a small model on this computer finds it in the video and clicks."""
         from .linux.hand import Hand, Keep
@@ -1047,7 +1131,7 @@ class Session:
             raise RuntimeError(f"{self.monitor.error}. The stop key would not work, so live mode is refused.")
         self.gate = SkyGate(self.decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
                             confirm=make_confirm(self.monitor), live=self.live)
-        self.extra = SKY_PROMPT + (SHOW_PROMPT if shutil.which("bigarrow") else "") + ("" if IS_WINDOWS else KEEP_PROMPT) + (HAND_PROMPT if can_keep() else "") + user_rules()
+        self.extra = SKY_PROMPT + (SHOW_PROMPT if shutil.which("bigarrow") else "") + ("" if IS_WINDOWS else KEEP_PROMPT) + (HAND_PROMPT if can_keep() else "") + (EXPECT_PROMPT if can_expect() else "") + user_rules()
         self.system = system_prompt(getattr(self.provider, "coordinate_space", "pixels")) + self.extra
         # The slow parts do not need each other.
         warm = asyncio.ensure_future(self._warm())
@@ -1234,6 +1318,8 @@ class Session:
             self.video.stop()
         if SkyExecutor.hand is not None:
             SkyExecutor.hand.stop()
+        if SkyExecutor.quick is not None:
+            SkyExecutor.quick.stop()
         await aclose_all()
         for x in (self.tele, self.tasks):
             if x is not None:
@@ -1838,6 +1924,10 @@ def main(argv: list[str] | None = None) -> int:
         from .cli import main as engine
 
         return engine(argv)
+    if argv[:1] == ["quick"]:
+        from .linux.quick import main as quick
+
+        return quick(argv[1:])
     if argv[:1] == ["hand"]:
         from .linux.hand import main as hand
 
