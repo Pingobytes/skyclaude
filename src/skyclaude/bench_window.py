@@ -1,7 +1,7 @@
 """Full-screen target for `skyclaude bench`. Runs in the system Python (PySide6).
 
 stdin: "go DELAY_MS" changes the color after the delay, "spin MS" animates,
-"wizard A|B|C" shows one page for each name, "popup" opens a pop-up with two buttons, "squares MS" is the click test: one square, click it, the next appears. "quit" ends. stdout, one JSON line each, t = time.monotonic:
+"wizard A|B|C" shows one page for each name, "popup" opens a pop-up with two buttons, "surprise JSON" one from bench_popups.json, "squares MS" is the click test: one square, click it, the next appears. "quit" ends. stdout, one JSON line each, t = time.monotonic:
 {"ready": t}, {"flip": t} (color set, before it is painted), {"press": t}, {"painted": n}, {"popup": t, "button": name} (pop-up shown at t), {"pressed": t}.
 """
 import json
@@ -48,6 +48,8 @@ class Target(QtWidgets.QWidget):
             self.next_page()
         elif word == "popup":
             self.pop_up()
+        elif word == "surprise":
+            self.surprise(json.loads(arg))
         elif word == "quit":
             QtWidgets.QApplication.quit()
 
@@ -99,6 +101,27 @@ class Target(QtWidgets.QWidget):
             line.addWidget(b)
         box.show()
         QtCore.QTimer.singleShot(8000, box.close)
+
+    def surprise(self, p):
+        box = QtWidgets.QDialog(self)
+        box.setWindowTitle(p["title"])
+        rows = QtWidgets.QVBoxLayout(box)
+        text = QtWidgets.QLabel(p["text"], wordWrap=True)
+        text.setMinimumWidth(random.randint(360, 560))
+        rows.addWidget(text)
+        line = QtWidgets.QHBoxLayout()
+        rows.addLayout(line)
+        shown = time.monotonic()
+        for name in random.sample(p["buttons"], len(p["buttons"])):
+            b = QtWidgets.QPushButton(name.replace("&", "&&"))
+            b.setMinimumHeight(random.randint(30, 48))
+            b.pressed.connect(lambda name=name: say(popup=shown, button=name, pressed=time.monotonic()))
+            b.clicked.connect(box.accept)  # no second message
+            line.addWidget(b)
+        box.rejected.connect(lambda: say(popup=shown, button="X", pressed=time.monotonic()))  # the X of the window
+        box.show()
+        box.move(random.randint(0, max(1, self.width() - 700)), random.randint(0, max(1, self.height() - 300)))
+        QtCore.QTimer.singleShot(9000, box.accept)
 
     def end_squares(self):
         self.square = None

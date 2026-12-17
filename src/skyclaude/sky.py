@@ -28,7 +28,10 @@ import time
 from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image
 
 from . import commands
 from .act.events import HeldState, plan_events
@@ -87,6 +90,10 @@ window ACTION "App"                 (focus, close, minimize, maximize, restore, 
 """.replace("SETTINGS_APP", SETTINGS_APP)
 SHOW_PROMPT = """show X Y W H "Click here to ..."     (a big arrow points at that region for the user; when the user asks how or where, show the next step and do not click it yourself)
 """
+KEEP_PROMPT = '''keep "Click the blue square" SECONDS at X Y   (this computer clicks each thing that looks like the one at X Y now, 5 times a second or more, also when the next one comes at another place; you need 1 s for each. For targets, game pieces and shapes of one plain color. X Y: the middle of one example, on its own color. It stops by itself when nothing is left)
+'''
+HAND_PROMPT = '''keep "Click the number 37" SECONDS          (without an example: a small model on this computer looks for what you describe. For icons, pictures and things with several colors, not for two shapes that are nearly the same)
+'''
 RULES = Path("~/.config/skyclaude/skyclaude.md")  # the user's own standing rules
 # A follow-up or a correction needs no name if SkyClaude worked a moment ago.
 CUE = re.compile(r"^\W*(?:no|nope|wait|undo|actually|instead|not (?:that|this)|(?:the|that) other|an?(?:nother)? (?:little|bit|lot)|"
@@ -125,7 +132,7 @@ def invented(text: str, seconds: float) -> bool:
 
 def enable_commands() -> None:
     commands.sky_enabled = True
-    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set", "pick"})
+    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set", "pick", "keep"})
 
 
 def user_rules(path: Path = RULES) -> str:
@@ -227,12 +234,12 @@ class SkyGate(SafetyGate):
 
     def needs_risk_check(self, cmd: Command) -> bool:
         if cmd.verb == "whenever":
-            return self.mode != "off" and cmd.args["do"] != "say"
+            return self.mode != "off" and cmd.args["do"] != "say" and cmd.args["text"] != commands.DISMISS  # only ways to say no
         if cmd.verb == "tap":  # without a chain it comes from the user's own words (instant.py)
             return self.mode != "off" and "texts" in cmd.args
         if cmd.verb == "window" and cmd.args["action"] == "close":
             return False  # the program itself asks about work that is not saved
-        if cmd.verb in {"when", "chase", "choose", "set", "pick"}:
+        if cmd.verb in {"when", "chase", "choose", "set", "pick", "keep"}:
             return self.mode != "off"
         if cmd.verb == "open" and "target" not in cmd.args and "app" not in cmd.args:
             # A full address written by the model could carry data out.
@@ -242,6 +249,15 @@ class SkyGate(SafetyGate):
         if cmd.verb == "type" and "\n" not in cmd.args["text"]:
             return False
         return super().needs_risk_check(cmd)
+
+
+def can_keep() -> bool:
+    """The small model for fast clicks is installed (linux/hand.py)."""
+    if IS_WINDOWS:
+        return False
+    from .linux.hand import HOME, python
+
+    return python().exists() and (HOME / "model/pretrained_model/model.safetensors").exists()
 
 
 async def notify(text: str) -> None:
@@ -494,7 +510,7 @@ class SkyExecutor(Executor):
 
     async def _whenever(self, cmd: Command, frame) -> None:
         """Claude decides once; from then on this computer reacts by itself."""
-        from .linux.eyes import Rule
+        from .linux.eyes import Rule, says
 
         a, eyes = cmd.args, self.video.eyes
         if eyes is None:
@@ -502,7 +518,7 @@ class SkyExecutor(Executor):
         same = [r for r in eyes.rules.values() if r.raw == cmd.raw]
         if any(r.count < 100 for r in same):
             return  # Claude wrote it again; two copies would click two times
-        if len(eyes.rules) >= 12:
+        if len(eyes.rules) >= 24:
             raise RuntimeError("too many rules")
         if not self.live:
             return
@@ -540,11 +556,18 @@ class SkyExecutor(Executor):
                 top, now = (over or {}).get("id"), time.monotonic()
                 if a["do"] != "say":
                     was_behind = top != last["id"] and (top is None or top in last["below"])
-                    if (over or {}).get("closing") or (was_behind and t - last["t"] < GHOST_S) or (tries and top != last["id"]):
-                        check_again()  # a click now could hit what was behind that window
+                    if (over or {}).get("closing") or (was_behind and t - last["t"] < GHOST_S) or (tries and top != last["id"]) or (top != last["id"] and t < last["t"]):
+                        check_again()  # a click now could hit what was behind that window, or a new one that this picture does not show
                         return
                     if not tries and top == last["id"] and now - last["t"] < 0.3 and abs(x - last["at"][0]) < 250 and abs(y - last["at"][1]) < 120:
                         return  # the same text, still moving while its window opens; the reader looks again soon
+                    old = now - t > 0.35 and top != last["id"]  # KWin can keep back the last picture of a window that closes
+                    if a["do"] == "click" and (old or a["text"] == commands.DISMISS):
+                        there = self._button_at(x + w / 2, y + h / 2)
+                        if (there and not says(there, a["text"])) or (old and not there and last["checks"] < 2):
+                            check_again()
+                            return
+                        now = time.monotonic()
                     last.update(id=top, below=(over or {}).get("below", []), t=now, at=(x, y), checks=0)
                 if a["do"] == "click":
                     before = kwin.pointer()
@@ -554,12 +577,64 @@ class SkyExecutor(Executor):
                     for ev in plan_events(a["press"], None, HeldState()):
                         self.backend.post(ev)
                 rule.count += 1
-                self.on_rule(rule, a, (time.monotonic() - t) * 1000)
+                self.on_rule(rule, {**a, "text": rule.read} if rule.read else a, (time.monotonic() - t) * 1000)
             except Exception as exc:
                 self.on_rule(rule, a, 0.0, str(exc))
 
         rule = Rule(a["text"], a["with"], a["do"] == "click", fire, raw=cmd.raw)
         eyes.arm(rule)
+        if a["text"] == commands.DISMISS and hasattr(kwin, "dialogs"):
+            threading.Thread(target=self._close_dialogs, args=(rule, a, last), name="skyclaude-dialogs", daemon=True).start()
+
+    def _button_at(self, x: float, y: float) -> str:
+        """The name of the button that the program has at this place now, or nothing if it does not say."""
+        from .safety.plain import under
+
+        if self.names is None:
+            return ""
+        self.names.read()
+        item = under(self.names.items, *self._global(x, y))
+        return item.name if item is not None and item.role not in {"entry", "combo box"} else ""
+
+    NO_BUTTON_S = 0.22  # the text reader had its chance
+
+    def _close_dialogs(self, rule, a: dict, last: dict) -> None:
+        """A new pop-up without a known "no": close it with the X of its window, that accepts nothing. Not a dialog that you or
+        Claude opened, not one to fill in, not one of the system."""
+        from .safety.plain import SYSTEM_WINDOWS
+
+        eyes, waiting, changed = self.video.eyes, {}, -1.0
+        try:
+            known = {d["id"] for d in kwin.dialogs()}
+            while rule.id in eyes.rules and not self.killswitch.stopped:
+                time.sleep(0.03)
+                if not waiting and self.video.changed_at == changed:
+                    continue
+                changed, now = self.video.changed_at, time.monotonic()
+                there = {d["id"]: d for d in kwin.dialogs() if d["id"] not in known}
+                waiting = {i: waiting.get(i, now) for i in there}
+                for i, since in list(waiting.items()):
+                    acted = self.last_action[1] if self.last_action else float("-inf")
+                    asked = self.user_idle() < now - since + 1.0 or since - acted < 1.5
+                    if last["id"] == i or asked or there[i]["pid"] in OWN or SYSTEM_WINDOWS.search(f"{there[i]['app']} {there[i]['title']}"):
+                        known.add(i)
+                        del waiting[i]
+                    elif now - since >= self.NO_BUTTON_S and not self.should_stop():
+                        known.add(i)
+                        del waiting[i]
+                        if self._to_fill_in(there[i]):
+                            continue
+                        kwin.window_action(i, "close")
+                        rule.count += 1
+                        self.on_rule(rule, {**a, "text": f"{there[i]['title']} (its X)"}, (time.monotonic() - since) * 1000)
+        except Exception as exc:
+            self.on_rule(rule, a, 0.0, str(exc))
+
+    def _to_fill_in(self, d: dict) -> bool:
+        if self.names is None:
+            return False
+        self.names.read()
+        return any(i.role == "entry" and d["x"] <= i.center[0] < d["x"] + d["w"] and d["y"] <= i.center[1] < d["y"] + d["h"] for i in self.names.items)
 
     _last_hit: dict | None = None  # the last click of a rule, the same for all rules
     user_idle = staticmethod(lambda: float("inf"))
@@ -715,6 +790,88 @@ class SkyExecutor(Executor):
             self.chase_clicks = chase.clicks
         if not chase.clicks:
             raise RuntimeError("nothing of that color was there")
+
+    examples = True  # for the benchmark
+    hand = None  # linux/hand.py, started by the first `keep`
+    FAST = re.compile(r"\b(?:targets?|squares?|circles?|dots?|balls?|balloons?|bubbles?|moles?|shapes?|tiles|aim(?:ing)?|reaction|click test|clicker|game|"
+                      r"as (?:fast|quick\w*|many)\b.*|keep clicking|one after (?:the other|another))\b", re.I)
+
+    def warm_hand(self, text: str) -> None:
+        """It loads in 15 s: begin while Claude still reads the request."""
+        if not self.live or not self.FAST.search(text) or not can_keep():
+            return
+        from .linux.hand import Hand
+
+        hand = SkyExecutor.hand = SkyExecutor.hand or Hand()
+
+        def load() -> None:
+            with hand.lock:
+                try:
+                    hand.start(self.video.size, self.should_stop)
+                    hand.rest()
+                except RuntimeError:
+                    pass  # `keep` says why
+
+        if not hand.lock.locked():
+            threading.Thread(target=load, name="skyclaude-hand", daemon=True).start()
+
+    async def _keep(self, cmd: Command, frame) -> None:
+        """Claude says what, a small model on this computer finds it in the video and clicks."""
+        from .linux.hand import Hand, Keep
+
+        if not self.live:
+            return
+        hand = SkyExecutor.hand = SkyExecutor.hand or Hand()
+        first = []  # the window of the first click; a click in another one is a mistake
+
+        def allowed(x: float, y: float) -> str:
+            over = kwin.window_at(*self._from_video(x, y)) or {}
+            if over.get("pid") in OWN:
+                return "SkyClaude's own window is in the way"
+            first.append(over.get("id"))
+            if over.get("id") != first[0]:
+                return "another window is there now"
+            return self._grave(x, y)
+
+        example = None
+        if cmd.args["at"] and frame is not None and self.examples:  # in the picture that Claude saw: the thing can be gone by now
+            example = (Image.open(BytesIO(frame.jpeg)).convert("RGB"), *cmd.args["at"])
+
+        def work() -> Keep:
+            keep = Keep(hand, self.video, cmd.args["text"], cmd.args["seconds"], lambda x, y: self.backend.click_at(*self._from_video(x, y)),
+                        self.should_stop, allowed, example)
+            if keep.sure:
+                return keep.run()
+            with hand.lock:
+                hand.start(self.video.size, self.should_stop)
+                try:
+                    return keep.run()
+                finally:
+                    hand.rest()
+
+        done = await asyncio.to_thread(work)
+        self.chase_clicks = done.clicks
+        if not done.clicks or (done.why and done.why != "nothing more to click"):
+            raise RuntimeError(f"{done.why or 'it found nothing like that'}; {done.clicks} clicks")
+
+    def _from_video(self, x: float, y: float) -> tuple[float, float]:
+        d, (w, h) = self.video.display, self.video.size
+        return d.x + x * d.width_pt / w, d.y + y * d.height_pt / h
+
+    _buttons_at = float("-inf")
+
+    def _grave(self, x: float, y: float) -> str:
+        """The program says what is there: a button that pays, deletes or sends is not for a small model."""
+        from .safety.plain import GRAVE, under
+
+        names = self.names
+        if names is None:
+            return ""
+        if names.items or time.monotonic() - self._buttons_at > 1.0:  # a game has no names: do not ask at each click
+            self._buttons_at = time.monotonic()
+            names.read()
+        item = under(names.items, *self._from_video(x, y))
+        return f"the button {item.name!r} is there, click it yourself if it is right" if item is not None and GRAVE.search(item.name) else ""
 
     async def _when(self, cmd: Command, frame) -> None:
         a = cmd.args
@@ -890,7 +1047,7 @@ class Session:
             raise RuntimeError(f"{self.monitor.error}. The stop key would not work, so live mode is refused.")
         self.gate = SkyGate(self.decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
                             confirm=make_confirm(self.monitor), live=self.live)
-        self.extra = SKY_PROMPT + (SHOW_PROMPT if shutil.which("bigarrow") else "") + user_rules()
+        self.extra = SKY_PROMPT + (SHOW_PROMPT if shutil.which("bigarrow") else "") + ("" if IS_WINDOWS else KEEP_PROMPT) + (HAND_PROMPT if can_keep() else "") + user_rules()
         self.system = system_prompt(getattr(self.provider, "coordinate_space", "pixels")) + self.extra
         # The slow parts do not need each other.
         warm = asyncio.ensure_future(self._warm())
@@ -1068,13 +1225,15 @@ class Session:
         self.cancel()
         if self.task is not None:
             await asyncio.gather(self.task, return_exceptions=True)
-        if self.backend is not None and hasattr(self.backend, "close"):
+        if self.backend is not None and hasattr(self.backend, "close") and hasattr(self, "executor"):
             self.executor.release_all()
             self.backend.close()
         if self.monitor is not None:
             self.monitor.stop()
         if self.video is not None:
             self.video.stop()
+        if SkyExecutor.hand is not None:
+            SkyExecutor.hand.stop()
         await aclose_all()
         for x in (self.tele, self.tasks):
             if x is not None:
@@ -1679,6 +1838,10 @@ def main(argv: list[str] | None = None) -> int:
         from .cli import main as engine
 
         return engine(argv)
+    if argv[:1] == ["hand"]:
+        from .linux.hand import main as hand
+
+        return hand(argv[1:])
     if argv[:1] == ["app"]:
         return part("launcher").main(argv[1:])
     try:

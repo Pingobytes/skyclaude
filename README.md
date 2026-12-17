@@ -100,12 +100,21 @@ The round button in the corner:
 - **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
 - **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
 - **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
-- **Reflexes.** "Close every pop-up with Later" becomes a local rule that reacts in about 0.1 s.
+- **Reflexes.** "Close every pop-up" becomes a local rule that reacts in about 0.1 s. It knows the usual ways to say no ("Not now", "Skip", "Reject all"). If a small new window has no such button, it closes it with the X after 0.25 s. Before each click it asks the program which button is there now. In the last tests, 419 of 420 pop-ups with texts that Claude had not seen were closed, 412 of them within 0.4 s, and none was accepted. It leaves windows that you opened, that have a text field, or that belong to the system. Pop-ups inside a web page without a known button still need Claude (about 3 s). Closing with the X: Linux only.
+- **Many fast clicks (Linux).** "Click each target as soon as it appears": Claude shows one example, then this computer finds and clicks everything with the same color and shape, about 10 times a second. For things that are not one plain color there is an optional small vision model (see below), about 5 times a second.
 - **Memory.** A finished request runs from memory the next time, and Claude only checks the result. It also knows the request with other words in it: after "search for cats in Spotify" it can do "look for the Beatles in Spotify".
 - **It checks its own result.** Your computer compares what the program says before and after the last step. If there is clear proof (a new "Saved.", "Add to cart" became "In cart", exactly the archived rows are gone), the task ends at once. If there is an error text, an open question or no proof, Claude looks again. Before it presses "Send", it also checks that the typed text, the switches and the options are really in the form. This works in programs that give their texts to screen readers, on Linux only; on Windows, Claude looks as before.
 - **Long web pages.** Claude also gets the part of the page that is below or above the picture, as text, and can press a button there without scrolling. The page then moves to that button, so that you see it. Linux only.
 - **You see what it does.** A small blue pointer glides to each click and leaves a ring. Your own mouse pointer stays where you had it, and no click waits for the picture of the pointer.
 - **Your rules.** Text in `~/.config/skyclaude/skyclaude.md` goes into every request, for example "Use Thunderbird for email".
+
+### Optional: the fast hand
+
+```bash
+skyclaude hand install    # asks first; skyclaude hand remove deletes it
+```
+
+This downloads [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) (Steelman Labs, Apache-2.0) and PyTorch, 13 GB on the disk. It needs an NVIDIA card with 4 GB free, 6 GB of free memory, `git` and `uv`. The model runs only on this computer, in its own process without network and without access to your files. It loads when a request needs it (about 15 s) and goes away after five minutes. It is good at words, numbers and single things. It is bad at two shapes that are nearly the same: of the clicks on "the yellow square" among yellow circles, a third was wrong.
 
 ## Safety and privacy
 
@@ -135,6 +144,7 @@ skyclaude --wake-word     react only to sentences that start with "Claude"
 skyclaude --text "..."    one request, then exit
 skyclaude --dry-run       plan only, no mouse or keyboard
 skyclaude --forget        delete the remembered requests
+skyclaude hand install    the optional model for fast clicks (Linux, NVIDIA)
 skyclaude doctor          check what is missing
 skyclaude bench           measure the speed on this computer (Linux)
 ```
@@ -194,7 +204,7 @@ uv pip install --python .venv/bin/python -e ".[eyes,dev]"
 
 ## Credits
 
-SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code). Two ideas come from other open projects of this kind, again with own code: to read the whole page and press its buttons directly ([opensky](https://github.com/Abhishek764/opensky), [swoop](https://github.com/kareem-g/swoop), [paraglide](https://github.com/priyanshusaini105/paraglide)), and the pointer that glides to each click ([joyride](https://github.com/fundotinc/joyride), [localdive](https://github.com/EschatiaLabs/localdive)).
+SkyClaude is built on [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar and contributors: the command language, the safety gate and the provider layer come from there. Some macOS code of Freefall is still in the package, but it is not supported here. The idea of live screen video comes from what OpenAI has published about Skydive; no OpenAI code is used. The way to combine accessibility positions with KWin window positions comes from [kwin-mcp](https://github.com/isac322/kwin-mcp) (MIT; own code). Three ideas come from other open projects of this kind, again with own code: to read the whole page and press its buttons directly ([opensky](https://github.com/Abhishek764/opensky), [swoop](https://github.com/kareem-g/swoop), [paraglide](https://github.com/priyanshusaini105/paraglide)), that a small local model can aim while a large one plans ([Dexter](https://github.com/Steelman-Labs/dexter), [openskydive](https://github.com/vipulgote1999/openskydive)), and the pointer that glides to each click ([joyride](https://github.com/fundotinc/joyride), [localdive](https://github.com/EschatiaLabs/localdive)).
 
 Also used: [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Model2Vec](https://github.com/MinishLab/model2vec), [Tesseract](https://github.com/tesseract-ocr/tesseract).
 

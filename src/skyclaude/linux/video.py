@@ -305,6 +305,14 @@ class LiveVideo:
                 self._reflexes.append(reflex)
         return reflex
 
+    def raw(self) -> tuple[bytes, float]:
+        """The newest picture (RGB, `size`) and its time. Never waits long: the reader sets it again at once."""
+        while (raw := self._raw) is None:
+            if self.error:
+                raise RuntimeError(self.error)
+            time.sleep(0.0005)
+        return raw
+
     def disarm(self, reflex: Reflex) -> None:
         with self._lock:
             self._reflexes = [r for r in self._reflexes if r is not reflex]

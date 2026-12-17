@@ -196,6 +196,15 @@ def app_window(pid: int, action: str) -> bool:
         return true; }})()""")
 
 
+def dialogs() -> list[dict]:
+    """Small windows that belong to another window and have an X: pop-ups."""
+    return evaluate(
+        "workspace.stackingOrder.filter(w => !w.deleted && !w.minimized && w.closeable && (w.transient || w.dialog || w.modal) && !w.popupWindow && !w.specialWindow && "
+        "w.frameGeometry.width * w.frameGeometry.height < 0.4 * w.output.geometry.width * w.output.geometry.height)"
+        ".map(w => ({id: String(w.internalId), pid: w.pid, app: String(w.desktopFileName || w.resourceClass), title: String(w.caption), "
+        "x: w.frameGeometry.x, y: w.frameGeometry.y, w: w.frameGeometry.width, h: w.frameGeometry.height}))")
+
+
 def window_at(x: float, y: float) -> dict | None:
     """The topmost window at this place, dialogs and notifications too: {id, pid, note,
     closing: a window above it still fades out, below: ids of the windows under it}. Our own

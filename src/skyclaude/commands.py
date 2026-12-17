@@ -35,14 +35,15 @@ VERBS = {
 #   chase X Y W H #rrggbb [MS]         keep clicking the moving thing of that color
 #   window ACTION ["App"]              focus, minimize, maximize, left, ...
 #   show X Y W H "text"                point at something for the user
-#   whenever "text" [with "text"] click|press KEY|say "text"   a local reader reacts when the text appears
+#   whenever "text|other text" [with "text"] click|press KEY|say "text"   a local reader reacts when the text appears
 #   tap "text" ["text" ...]            click the button with this text, then the next one as soon as it is there
 #   system WHAT VALUE                  volume, media, brightness, theme, screenshot, ... without a click
 #   choose X Y "option"                pick an option in a drop-down list
 #   set "NAME" on|off                  a check box or switch: click it only if it is not so already
 #   pick N                             press button N of the page part that is not in the picture
+#   keep "click ..." [SECONDS] [at X Y]   this computer keeps clicking things like the one at X Y, or a small local model does it
 #   watch "text"                       live mode: nothing to do until the screen changes
-SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick"}
+SKY_VERBS = {"open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick", "keep"}
 WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "close", "left", "right", "top", "bottom",
                 "top-left", "top-right", "bottom-left", "bottom-right"}
 SYSTEM = {  # what -> allowed values
@@ -52,6 +53,8 @@ SYSTEM = {  # what -> allowed values
     "playing": "now", **dict.fromkeys(("newfolder", "newfile"), r'(?:desktop|documents|downloads) "[^"./\\][^"/\\]{0,80}"'),
 }
 sky_enabled = False
+DISMISS = "(dismiss)"  # the text of a rule for every way to say "no, thanks" (linux/eyes.py)
+MAX_KEEP_S = 120
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
     "rightclick": "click", "right_click": "click", "mouse_move": "move", "hover": "move",
@@ -185,8 +188,20 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
     if verb == "pick":
         m = re.fullmatch(r'[\[#]?(\d{1,7})\]?(?:\s+.*)?', rest)
         return Command("pick", {"n": int(m[1]), "text": ""}, f"pick {m[1]}", index) if m else None
+    if verb == "keep":
+        m = re.fullmatch(r'"([^"]{4,120})"(?:\s+(\d{1,3})\s*s?)?(?:\s+at\s+(\d+)[ ,]+(\d+))?', rest)
+        if not m or not m[1].isprintable():
+            return bad('use: keep "Click the ..." [SECONDS] [at X Y]') if rest[:1] == '"' else None
+        at = (int(m[3]), int(m[4])) if m[3] else None
+        if at and not in_bounds(*at):
+            return bad("keep: outside screenshot")
+        return Command("keep", {"text": m[1], "seconds": max(1, min(int(m[2] or 20), MAX_KEEP_S)), "at": at}, raw, index)
     if verb == "whenever":
-        m = re.fullmatch(r'"([^"]{2,60})"(?:\s+with\s+"([^"]{2,60})")?\s+(click|press\s+(\S+)|say\s+"([^"]{1,200})")', rest, re.I)
+        if re.match(r"dismiss\b", rest, re.I):  # any pop-up that gets in the way
+            m = re.fullmatch(r'dismiss(?:\s+with\s+"([^"]{2,60})")?(?:\s+click)?', rest, re.I)
+            return Command("whenever", {"text": DISMISS, "with": m[1] or "", "do": "click", "say": "", "press": None}, raw, index) if m else bad(
+                'use: whenever dismiss [with "TEXT"] click')
+        m = re.fullmatch(r'"([^"]{2,400})"(?:\s+with\s+"([^"]{2,60})")?\s+(click|press\s+(\S+)|say\s+"([^"]{1,200})")', rest, re.I)
         if not m:
             return bad('use: whenever "TEXT" [with "TEXT"] click|press KEY|say "..."') if rest[:1] == '"' else None
         what = m.group(3).split()[0].lower()

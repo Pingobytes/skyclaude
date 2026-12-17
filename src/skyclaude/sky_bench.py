@@ -266,6 +266,76 @@ async def popups(args, cfg) -> dict:
         await session.stop()
 
 
+async def surprises(args, cfg) -> dict:
+    """Pop-ups that Claude has not seen and cannot foresee. The texts come from bench_popups.json: they were written
+    before and apart from the word list in linux/eyes.py."""
+    from .sky_live import LiveSession
+
+    known = json.loads(WINDOW.with_name("bench_popups.json").read_text())
+    session = LiveSession(cfg, live=True, quiet=not args.verbose)
+    win = None
+    try:
+        await session.start()
+        win = await Window().open()
+        await asyncio.sleep(0.8)
+        session.plan("This window shows all kinds of pop-ups from time to time. Close every one, never accept what it offers. Go on until I say stop.", [])
+        await _until(lambda: session.eyes is not None and session.eyes.rules, 30)
+        await asyncio.sleep(2)
+        times, wrong, missed = [], [], []
+        for p in random.sample(known, min(args.surprise, len(known))):
+            await asyncio.sleep(random.uniform(1.0, 2.0))
+            win.send("surprise " + json.dumps(p))
+            try:
+                got = await win.wait("popup", 9.5, whole=True)
+            except TimeoutError:
+                missed.append(p["buttons"])
+                continue
+            times.append((got["pressed"] - got["popup"]) * 1000)
+            if args.verbose:
+                print("pressed", got["button"], "of", p["buttons"], round(times[-1]), "ms")
+            if got["button"] not in [*p["right"], "X"]:
+                wrong.append([got["button"], *p["buttons"]])
+        return {"popups": len(times) + len(missed), "popup_to_click_ms": stats(times) if times else None,
+                "within_400_ms": sum(t <= 400 for t in times), "closed_by_claude": sum(t > 1200 for t in times), "missed": missed, "wrong_button": wrong}
+    finally:
+        if win is not None:
+            await win.close()
+        await session.stop()
+
+
+async def fast_hand(args, cfg) -> dict:
+    """The click test with one order of Claude (`keep`): Claude shows one square, or with --aim the small local model looks
+    for it. `when` and `chase` are forbidden."""
+    from .linux.hand import Hand
+    from .sky import SkyExecutor
+    from .sky_live import LiveSession
+
+    session = LiveSession(cfg, live=True, quiet=not args.verbose)
+    win = None
+    try:
+        await session.start()
+        session.brain.banned = {"when", "chase"}
+        win = await Window().open()
+        await asyncio.sleep(0.8)
+        out = {}
+        if args.aim:
+            t0 = time.monotonic()
+            hand = SkyExecutor.hand = Hand()
+            await asyncio.to_thread(hand.start, session.video.size)
+            out, SkyExecutor.examples = {"hand_start_s": round(time.monotonic() - t0, 1)}, False
+        win.send(f"squares {args.hand * 1000}")
+        await asyncio.sleep(0.2)
+        session.plan(f"Click test for {args.hand} seconds. Click the blue square. Then a new one appears at another place: click that one, and so on "
+                     "until there is no square.", [])
+        got = await win.wait("squares", args.hand + 10, whole=True)
+        return {**out, "seconds": args.hand, "squares": got["squares"], "missed_clicks": got["misses"],
+                "per_minute": round(got["squares"] * 60 / args.hand), "looks_of_claude": len(session.brain.looks)}
+    finally:
+        if win is not None:
+            await win.close()
+        await session.stop()
+
+
 STEPS = ["Contents", "Details", "Options", "Overview", "Charts", "Summary", "Account", "Library", "Profile", "Sounds", "Themes", "Planets"]
 
 
@@ -383,17 +453,20 @@ def main(argv: list[str]) -> int:
     p.add_argument("--live", type=int, default=0, metavar="SECONDS", help="only test Claude itself on the live stream: notice a change, then the click test")
     p.add_argument("--popups", type=int, default=0, metavar="N", help="only test the whenever rules: Claude hears the request once, then N pop-ups come")
     p.add_argument("--chain", type=int, default=0, metavar="N", help="only test N different buttons in a row, then the same request from memory")
+    p.add_argument("--surprise", type=int, default=0, metavar="N", help="only test N pop-ups with texts that nobody foresaw (at most 60)")
+    p.add_argument("--hand", type=int, default=0, metavar="SECONDS", help="only the click test with one order of Claude")
+    p.add_argument("--aim", action="store_true", help="with --hand: the small local model aims (skyclaude hand install)")
     p.add_argument("--one-by-one", action="store_true", help="without chains and memory: Claude looks before each click (with --chain)")
     p.add_argument("--n-live", type=int, default=8, help="number of changes that Claude must notice")
     p.add_argument("--model", help="haiku, sonnet, opus (with --live and --popups)")
     p.add_argument("--verbose", action="store_true", help="show the commands (with --live)")
     args = p.parse_args(argv)
     try:
-        if args.live or args.popups or args.chain:
+        if args.live or args.popups or args.chain or args.surprise or args.hand:
             cfg = load_config(args.config)
             if args.model:
                 cfg.provider = f"claude-code:{args.model}"
-            out = asyncio.run(chain(args, cfg) if args.chain else popups(args, cfg) if args.popups else live_claude(args, cfg))
+            out = asyncio.run(surprises(args, cfg) if args.surprise else fast_hand(args, cfg) if args.hand else chain(args, cfg) if args.chain else popups(args, cfg) if args.popups else live_claude(args, cfg))
         else:
             out = asyncio.run(run(args))
     except (RuntimeError, OSError, TimeoutError) as exc:

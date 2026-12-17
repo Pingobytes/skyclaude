@@ -311,3 +311,17 @@ def test_find_reads_only_what_changed(eyes_mod):
     assert len(eyes.find(second, "Details")) == 1 and all(w * h < 60_000 for _x, _y, w, h in read)
     n = len(read)
     assert len(eyes.find(second, "Options")) == 1 and len(read) == n
+
+
+def test_no_click_if_another_button_is_there_now(desk):
+    make, clicks, over = desk
+    ex = make()
+    fire = arm(ex, "whenever dismiss click")
+    item = SimpleNamespace(name="Allow", role="button", x=600, y=245, w=40, h=20)
+    ex.names = SimpleNamespace(items=[item], read=lambda: None)
+    over["id"] = "a new pop-up"
+    fire(1000, 500, 40, 20, time.monotonic() - 1.0, 0)  # the old picture shows "Dismiss" there
+    assert clicks == []
+    item.name = "Not now"
+    fire(1000, 500, 40, 20, time.monotonic(), 0)
+    assert clicks[0] == (610, 255)

@@ -51,6 +51,8 @@ Extra command:
 watch "what you wait for"           (nothing to do now; you look again as soon as the screen changes)
 whenever "TEXT" click               (a local reader on this computer clicks the button or label TEXT the moment it appears, each time, in 0.1 s; you need 2 s)
 whenever "TEXT" with "OTHER" click  (the same, only if the text OTHER is near it; use this to be sure that it is the right pop-up)
+whenever "TEXT|OTHER TEXT|..." click  (the same for each of these texts)
+whenever dismiss click              (closes every pop-up that gets in the way: this computer knows the usual texts of buttons that say no, like Later, Not now, No thanks, Skip. Use it for "close the pop-ups" and when you do not know the words yet)
 whenever "TEXT" press KEY | whenever "TEXT" say "message for the user"
 Rules for live work:
 - Answer at once. The first line is the most useful command. Short replies: each line runs while you write the next one.
@@ -397,6 +399,8 @@ class LiveBrain(SkyBrain):
         elif not any(w.withdrawn for w in self.inbox):
             self.trace_ok = False  # more than one request in this job
         self.inbox.append(words)
+        if hasattr(self.executor, "warm_hand"):
+            self.executor.warm_hand(words.text)
         self._read_names()
         self.wake.set()
         return self.job
@@ -424,7 +428,7 @@ class LiveBrain(SkyBrain):
     current: Words | None = None
 
     hands_off = staticmethod(lambda: float("inf"))  # time since the user's last key or click
-    POINTER = {"click", "double", "drag", "scroll", "hold", "tap", "when", "chase", "move", "choose", "set"}
+    POINTER = {"click", "double", "drag", "scroll", "hold", "tap", "when", "chase", "move", "choose", "set", "keep"}
     running = ""  # verb of the command that runs now
 
     def user_input(self, kind: str) -> None:
@@ -432,7 +436,7 @@ class LiveBrain(SkyBrain):
         job stops it: you may use the mouse before and while you ask."""
         if self.state == "idle" and not self.inbox:
             return
-        if kind == "mouse_move" and self.running not in {"drag", "hold", "chase", "when"}:
+        if kind == "mouse_move" and self.running not in {"drag", "hold", "chase", "when", "keep"}:
             return  # a click waits until the mouse is still (see _may_run); other commands do not need the mouse
         if not self.interrupted.is_set():
             self.interrupt(f"user {kind}")
@@ -857,7 +861,7 @@ class LiveBrain(SkyBrain):
         if not count:
             self.feedback.append("Your last reply had no command. Write commands only: an action, watch or done.")
         self.state = "work"
-        if not acted and time.monotonic() - self.began > self.cfg.max_seconds:
+        if not acted and not rules and time.monotonic() - self.began > self.cfg.max_seconds:
             self._finish("timeout", "")
             return
         if acted:

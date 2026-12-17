@@ -2,7 +2,7 @@
 
 Runs in its own process, so that it never delays the video or the clicks.
 stdin, JSON lines: {"stream": {path, offset, w, h, slots}}, {"g": [seq, slot, t]} per picture,
-{"rules": [{"id", "text", "with", "label"}]}, {"again": id}, {"forget": id}, {"find": n, "text": "..."}, {"read": 1}.
+{"rules": [{"id", "text", "with", "label", "match", "soft"}]}, {"again": id}, {"forget": id}, {"find": n, "text": "..."}, {"read": 1}.
 stdout: {"ready": 1}, {"hit": [id, x, y, w, h, t, tries]}, {"found": n, "boxes": [...], "t": time of the picture}; pixels of the full-size picture.
 """
 from __future__ import annotations
@@ -123,6 +123,7 @@ class Eyes:
         self.seen = None  # the picture as it was when each part was last read
         self.rules: list[dict] = []
         self.page: list | None = None  # [picture, words, words at normal size] of the whole screen, for `find`
+        self.read_as: dict[tuple, str] = {}  # place -> the label that fitted a rule for many texts
         self.hits: dict[int, list] = {}  # rule -> [[box, time, tries], ...], one for each place
 
     def words(self, gray, box, zoom: int = 1) -> list[tuple]:
@@ -171,6 +172,18 @@ class Eyes:
             found.append((x, y, x2 - x, y2 - y))
         return found
 
+    def places(self, words: list[tuple], rule: dict, new: bool = False) -> list[tuple]:
+        """Where the text of the rule is. match: an expression for the whole label; the best one first. soft: more
+        expressions, only in a small part of the screen that is new (`new`), never in what was there before."""
+        if not rule.get("match"):
+            return self.locate(words, rule["text"], rule["label"])
+        found = labels(words)
+        at = [b for text, b in found if re.fullmatch(rule["match"], text, re.I)]
+        if not at and new and rule.get("soft"):
+            at = [b for text, b in found if re.fullmatch(rule["soft"], text, re.I)]
+        self.read_as.update({b: text for text, b in found if b in at})
+        return sorted(at, key=lambda b: -b[1])  # buttons are below the text
+
     def find(self, gray, text: str, strict: bool = False) -> list[tuple]:
         """Places of a label now. Only what changed since the last time is read."""
         full = (0, 0, gray.shape[1], gray.shape[0])
@@ -217,18 +230,18 @@ class Eyes:
     def look(self, gray, t: float) -> None:
         if not self.rules:
             return
-        boxes = self.changed(gray)
+        boxes, first = self.changed(gray), self.seen is None
         if self.seen is None:
             self.seen = gray.copy()
         for box in boxes:
             x, y, w, h = box
             words = self.words(gray, box)
-            if w * h < ZOOM_AREA and not any(self.locate(words, r["text"], r["label"]) for r in self.rules):
+            if w * h < ZOOM_AREA and not any(self.places(words, r, True) for r in self.rules):
                 words = self.words(gray, box, 2)  # nothing yet: look closer
             self.seen[y:y + h, x:x + w] = gray[y:y + h, x:x + w]
             for rule in self.rules:
-                at = self.locate(words, rule["text"], rule["label"])
-                if not at and " " in rule["text"] and self.locate(words, rule["text"].split()[-1], False):
+                at = self.places(words, rule, not first and w * h < 0.5 * gray.size)
+                if not at and not rule.get("match") and " " in rule["text"] and self.locate(words, rule["text"].split()[-1], False):
                     # Only the last letters of the line changed: read the whole line.
                     x1 = max(0, x - 700)
                     at = self.locate(self.words(gray, (x1, y, x + w - x1, h)), rule["text"], rule["label"])
@@ -246,6 +259,8 @@ class Eyes:
                     if not self.locate(self.words(gray, near), rule["with"], False):
                         continue
                 self.hit(rule, at[0], t)
+                for other in at[1:] if rule.get("match") else ():  # one click is enough for this pop-up
+                    old.append([other, time.monotonic(), RETRIES])
 
     def recheck(self, gray, t: float) -> None:
         """The quick look reads only small parts and can miss a word. This one
@@ -254,27 +269,50 @@ class Eyes:
             if not rule["label"] or rule["with"]:
                 continue
             old = self.hits.get(rule["id"], [])
-            at = [a for a in self.find(gray, rule["text"], True) if not any(_touch(o[0], a) for o in old)]
+            found = self.find(gray, rule["text"].split("|")[0], True)
+            if rule.get("match"):
+                found = self.places(self.page[1], rule)
+            at = [a for a in found if not any(_touch(o[0], a) for o in old)]
             if at:
                 self.hit(rule, at[0], t)
 
     def hit(self, rule, at, t: float, tries: int = 0) -> None:
         self.hits.setdefault(rule["id"], []).append([at, time.monotonic(), tries])
-        self.emit(hit=[rule["id"], *at, t, tries])
+        self.emit(hit=[rule["id"], *at, t, tries], text=self.read_as.get(tuple(at), ""))
+        self.read_as.clear()
 
     def retry(self, gray, t: float) -> None:
         """The first click can come too early for a window that still opens."""
         for rule in self.rules:
             for old in list(self.hits.get(rule["id"], [])):
-                if not rule["label"] or old[2] >= RETRIES or time.monotonic() - old[1] < RETRY_S:
+                if not rule["label"] or time.monotonic() - old[1] < RETRY_S or (old[2] >= RETRIES and not rule.get("match")):
                     continue
                 self.hits[rule["id"]].remove(old)
                 x, y, w, h = old[0]
                 x1, y1 = max(0, x - 60), max(0, y - 20)
                 box = (x1, y1, min(x + w + 60, gray.shape[1]) - x1, min(y + h + 20, gray.shape[0]) - y1)
-                at = self.locate(self.words(gray, box), rule["text"], True) or self.locate(self.words(gray, box, 2), rule["text"], True)
-                if at:
+                at = self.places(self.words(gray, box), rule, True) or self.places(self.words(gray, box, 2), rule, True)
+                if at and old[2] >= RETRIES:  # only remember that it is still there; when it is gone, the next pop-up can use this place
+                    self.hits[rule["id"]].append([old[0], time.monotonic(), old[2]])
+                elif at:
                     self.hit(rule, at[0], t, old[2] + 1)
+
+
+def labels(words: list[tuple]) -> list[tuple[str, tuple]]:
+    """Words next to each other on one line, as whole texts with their boxes: what can be written on a button."""
+    rows: list[list[tuple]] = []
+    for w in sorted((w for w in words if re.search(r"\w", w[0])), key=lambda w: w[1]):
+        row = next((r for r in rows if _same_line((0, *r[-1][1:]), (0, *w[1:])) and w[1] - (r[-1][1] + r[-1][3]) < 1.0 * max(r[-1][4], w[4], 10)), None)
+        rows.append([w]) if row is None else row.append(w)
+    out = []
+    for row in rows:
+        text = " ".join(w[0] for w in row).replace("’", "'").replace("‘", "'").strip(" '\"|[](){}<>©®°*•-—_=~,:;")
+        # The end of a sentence is no button: "... or do it later."
+        if not text or len(row) > 8 or text[-1:] in ".?" and not text.endswith("...") or (len(row) == 1 and text[0].islower()):
+            continue
+        x, y = row[0][1], min(w[2] for w in row)
+        out.append((text.rstrip(".!… "), (x, y, row[-1][1] + row[-1][3] - x, max(w[2] + w[4] for w in row) - y)))
+    return out
 
 
 def _same_line(a, b) -> bool:

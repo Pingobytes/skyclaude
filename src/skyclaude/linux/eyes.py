@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -11,7 +12,45 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ..commands import DISMISS
+
 WORKER = Path(__file__).with_name("eyes_worker.py")
+
+# Every usual way to say "no, thanks" to a pop-up, as the whole text of a button. Nothing that deletes, pays or loses work.
+_NOW = r"(?:(?:for )?now|right now|today|yet|this time|at this time|at the moment|for me|interested|necessary|needed)"
+_LATER = r"(?:later|tomorrow|next (?:time|week|month|start|restart)|another (?:time|day)|some other time|in (?:an?|\d+) (?:minutes?|hours?|days?|weeks?|months?))"
+_THIS = r"(?: (?:it|this|them|all|for now|now|once|(?:this |the )?(?:tip|tips|tour|intro|ad|ads|setup|step|tutorial|update|version|offer|survey|message|banner|reminder|introduction)))?"
+# "Don't send" is a button, "Don't miss our updates" is a sentence.
+_DO = (r"(?:allow|show|ask|remind|enable|disable|update|upgrade|install|send|share|sync|join|subscribe|sign|log|track|use|turn|want|import|switch|translate|notify|"
+       r"add|open|start|restart|connect|link|accept|agree|change|set|report|participate|do|display|activate|download|copy|move|apply|for)")
+SAY_NO = (
+    rf"(?!.*\b(?:sav(?:e|ing)|delet\w+|remov\w+|buy|pay|trash|discard)\b)(?:"
+    rf"no|nope|no, .+|no,? (?:thanks?|thank you|not|never|maybe|i|keep|leave|continue|don'?t)\b.*|not {_NOW}\b.*|not really|(?:maybe |perhaps )?{_LATER}|"
+    rf"(?:remind|ask|tell|show|notify) me .*{_LATER}|(?:update|install|restart|upgrade|do (?:it|this)|decide|sign in|log in|set up|rate|review|back up|try)(?: \w+)? {_LATER}|"
+    rf"i'?ll .*{_LATER}|(?:skip|dismiss|ignore|postpone|snooze|hide|decline|reject|refuse|deny|block|never mind|nevermind|opt out|delay){_THIS}|(?:reject|decline|refuse|deny|dismiss) .{{1,30}}|"
+    rf"(?:don'?t|do not|never) {_DO}\b.{{0,40}}|never(?: (?:again|mind))?|i (?:don'?t|do not|prefer|already|am not|'?m not)\b.{{1,40}}|i'?m (?:not|good|fine|ok)\b.{{0,30}}|"
+    rf"(?:continue|proceed|go on|use|browse) (?:without|with free|as guest|with ads|offline|in (?:the )?browser)\b.{{0,30}}|"
+    rf"stay (?:on|signed out|logged out|offline|with|free)\b.{{0,30}}|keep (?:using|current|reading|working|browsing|the|my|it|things|free|\w+ (?:off|as))\b.{{0,30}}|"
+    rf"leave (?:it )?(?:off|as (?:it )?is|this page)|(?:only |use |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|"
+    rf"(?:end|exit|stop|leave|quit) (?:the )?(?:tour|tutorial|setup|intro|survey|guide))")
+SAY_NO_SOFT = r"(?:close|cancel|exit|got it|thanks,? got it|ok,? got it|understood|back|go back|close (?:this|it|window|message|dialog|tip|ad|banner))"  # only in a part of the screen that is new
+
+
+def pattern(text: str) -> dict:
+    """A rule for more than one text."""
+    if text == DISMISS:
+        return {"match": SAY_NO, "soft": SAY_NO_SOFT}
+    if "|" in text:
+        return {"match": "|".join(re.escape(t.strip()) for t in text.split("|") if t.strip())}
+    return {}
+
+
+def says(name: str, text: str) -> bool:
+    """Does a button with this name fit a rule for this text?"""
+    name = " ".join(name.replace("’", "'").replace("&", "").split()).strip(" .…!")
+    if many := pattern(text):
+        return bool(re.fullmatch(f"{many['match']}|{many.get('soft', many['match'])}", name, re.I))
+    return " ".join(text.split()).lower().strip(" .…!") in name.lower()
 
 
 @dataclass
@@ -26,6 +65,7 @@ class Rule:
     id: int = 0
     count: int = 0
     raw: str = ""
+    read: str = ""  # for a rule with many texts: the one that was there
     once: bool = False  # your own "tell me when ...": it stays until it fired, also if a task ends
 
 
@@ -86,6 +126,7 @@ class Eyes:
                 n, *at = msg["hit"]
                 rule = self.rules.get(n)
                 if rule is not None:
+                    rule.read = msg.get("text", "")
                     rule.fire(*at)
             elif "found" in msg:
                 asked = self._asked.pop(msg["found"], None)
@@ -113,7 +154,7 @@ class Eyes:
         self._tell()
 
     def _tell(self) -> None:
-        self.send(rules=[{"id": r.id, "text": r.text, "with": r.near, "label": r.label} for r in self.rules.values()])
+        self.send(rules=[{"id": r.id, "text": r.text, "with": r.near, "label": r.label, **pattern(r.text)} for r in self.rules.values()])
 
     def again(self, rule: Rule) -> None:
         """Look for it once more, also if it did not change."""

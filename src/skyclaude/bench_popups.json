@@ -1,0 +1,677 @@
+[
+{
+"title": "Software Update",
+"text": "Version 4.2.1 is ready to install. It includes security fixes and a new sidebar.",
+"buttons": [
+"Install Now",
+"Remind Me Tomorrow",
+"Skip This Version"
+],
+"right": [
+"Remind Me Tomorrow",
+"Skip This Version"
+]
+},
+{
+"title": "Stay in the loop",
+"text": "Get weekly tips and product news straight to your inbox.",
+"buttons": [
+"Sign me up",
+"No thanks"
+],
+"right": [
+"No thanks"
+]
+},
+{
+"title": "Enjoying PhotoMate?",
+"text": "If you like the app, would you take a moment to rate it?",
+"buttons": [
+"Rate Now",
+"Maybe Later",
+"Never Ask Again"
+],
+"right": [
+"Maybe Later",
+"Never Ask Again"
+]
+},
+{
+"title": "Try Premium free for 14 days",
+"text": "Unlock unlimited exports and cloud storage. Cancel any time.",
+"buttons": [
+"Start Free Trial",
+"Not now"
+],
+"right": [
+"Not now"
+]
+},
+{
+"title": "news.example.com wants to",
+"text": "Show notifications about breaking stories.",
+"buttons": [
+"Allow",
+"Block"
+],
+"right": [
+"Block"
+]
+},
+{
+"title": "Welcome to Taskly",
+"text": "Want a 2-minute walkthrough of the main features?",
+"buttons": [
+"Take the Tour",
+"Skip tour"
+],
+"right": [
+"Skip tour"
+]
+},
+{
+"title": "We'd love your feedback",
+"text": "Help us improve with a short 5-question survey.",
+"buttons": [
+"Take Survey",
+"Not Interested"
+],
+"right": [
+"Not Interested"
+]
+},
+{
+"title": "Back up your files",
+"text": "Your documents have not been backed up for 30 days.",
+"buttons": [
+"Back Up Now",
+"Ask Me Later"
+],
+"right": [
+"Ask Me Later"
+]
+},
+{
+"title": "Sign in for a better experience",
+"text": "Sync your bookmarks and history across devices.",
+"buttons": [
+"Sign in with Google",
+"Continue without an account"
+],
+"right": [
+"Continue without an account"
+]
+},
+{
+"title": "Low battery",
+"text": "10% of battery remains. Plug in your charger soon.",
+"buttons": [
+"Turn On Battery Saver",
+"Dismiss"
+],
+"right": [
+"Dismiss"
+]
+},
+{
+"title": "Translate this page?",
+"text": "This page appears to be written in French.",
+"buttons": [
+"Translate to English",
+"Nope"
+],
+"right": [
+"Nope"
+]
+},
+{
+"title": "Add Grammar Helper?",
+"text": "Grammar Helper can read and change data on all websites you visit.",
+"buttons": [
+"Add extension",
+"No, thanks"
+],
+"right": [
+"No, thanks"
+]
+},
+{
+"title": "We use cookies",
+"text": "We use cookies to personalize content and ads.",
+"buttons": [
+"Accept all cookies",
+"Reject all",
+"Manage preferences"
+],
+"right": [
+"Reject all"
+]
+},
+{
+"title": "Tip of the Day",
+"text": "Press Ctrl+Shift+P to open the command palette.",
+"buttons": [
+"Next Tip",
+"Close"
+],
+"right": [
+"Close"
+]
+},
+{
+"title": "Go further with Pro",
+"text": "Get advanced filters, priority support and no ads.",
+"buttons": [
+"Upgrade",
+"Continue with Free"
+],
+"right": [
+"Continue with Free"
+]
+},
+{
+"title": "maps.example.com wants to know your location",
+"text": "The site would like to use your current position to show nearby places.",
+"buttons": [
+"Allow while visiting",
+"Allow this time",
+"Never allow"
+],
+"right": [
+"Never allow"
+]
+},
+{
+"title": "Get 15% off your first order",
+"text": "Enter your email and we will send you a discount code.",
+"buttons": [
+"Get My Code",
+"×"
+],
+"right": [
+"×"
+]
+},
+{
+"title": "Default browser",
+"text": "Fox Browser is not your default browser.",
+"buttons": [
+"Make Default",
+"Not Now"
+],
+"right": [
+"Not Now"
+]
+},
+{
+"title": "Storage almost full",
+"text": "You have used 98% of your 15 GB of cloud storage.",
+"buttons": [
+"Buy More Storage",
+"Review Files",
+"Later"
+],
+"right": [
+"Later"
+]
+},
+{
+"title": "Save password for shop.example.com?",
+"text": "Your password will be stored in your password manager.",
+"buttons": [
+"Save",
+"Never for this site",
+"Not now"
+],
+"right": [
+"Never for this site",
+"Not now"
+]
+},
+{
+"title": "Join the beta program",
+"text": "Try upcoming features before everyone else.",
+"buttons": [
+"Join Beta",
+"Leave me out"
+],
+"right": [
+"Leave me out"
+]
+},
+{
+"title": "Restore previous session",
+"text": "The app closed unexpectedly last time. Do you want to reopen your tabs?",
+"buttons": [
+"Restore",
+"Start Fresh"
+],
+"right": [
+"Start Fresh"
+]
+},
+{
+"title": "Switch to dark mode?",
+"text": "Your system is set to a dark theme at night.",
+"buttons": [
+"Switch to Dark",
+"Keep Light"
+],
+"right": [
+"Keep Light"
+]
+},
+{
+"title": "Invite friends, get $10",
+"text": "Share your link and both of you receive credit.",
+"buttons": [
+"Invite Friends",
+"Skip"
+],
+"right": [
+"Skip"
+]
+},
+{
+"title": "Get the app",
+"text": "Read faster and offline with our mobile app.",
+"buttons": [
+"Open in App",
+"Stay on mobile web"
+],
+"right": [
+"Stay on mobile web"
+]
+},
+{
+"title": "Hi there!",
+"text": "Have a question about pricing? Our team is online now.",
+"buttons": [
+"Start Chat",
+"Minimize"
+],
+"right": [
+"Minimize"
+]
+},
+{
+"title": "Help improve the product",
+"text": "Share anonymous usage statistics with the developers.",
+"buttons": [
+"Send Usage Data",
+"Don't Send"
+],
+"right": [
+"Don't Send"
+]
+},
+{
+"title": "meet.example.com wants to use your microphone",
+"text": "Allow the site to record audio.",
+"buttons": [
+"Allow",
+"Deny"
+],
+"right": [
+"Deny"
+]
+},
+{
+"title": "Camera access",
+"text": "The site wants to use your camera for the video call.",
+"buttons": [
+"Allow",
+"Don't Allow"
+],
+"right": [
+"Don't Allow"
+]
+},
+{
+"title": "Install Notely?",
+"text": "Add this app to your home screen for quick access.",
+"buttons": [
+"Install",
+"Cancel"
+],
+"right": [
+"Cancel"
+]
+},
+{
+"title": "Software Updater",
+"text": "Updates are available for 12 packages.",
+"buttons": [
+"Install Now",
+"Remind Me Later"
+],
+"right": [
+"Remind Me Later"
+]
+},
+{
+"title": "Your antivirus subscription ends in 3 days",
+"text": "Renew now to keep your computer protected.",
+"buttons": [
+"Renew Now",
+"Ignore"
+],
+"right": [
+"Ignore"
+]
+},
+{
+"title": "Free live webinar on Thursday",
+"text": "Learn how teams save 10 hours a week with automation.",
+"buttons": [
+"Register Now",
+"Close"
+],
+"right": [
+"Close"
+]
+},
+{
+"title": "Wait, don't leave!",
+"text": "Take 20% off your cart if you order in the next 10 minutes.",
+"buttons": [
+"Claim My Offer",
+"No, I'll pay full price"
+],
+"right": [
+"No, I'll pay full price"
+]
+},
+{
+"title": "Turn on sync",
+"text": "Keep your settings the same on every device.",
+"buttons": [
+"Turn On Sync",
+"Not now"
+],
+"right": [
+"Not now"
+]
+},
+{
+"title": "Your trial ends in 3 days",
+"text": "Choose a plan to keep using all features.",
+"buttons": [
+"Buy Now",
+"Enter License Key",
+"Continue Trial"
+],
+"right": [
+"Continue Trial"
+]
+},
+{
+"title": "Import your bookmarks",
+"text": "Bring your favorites from another browser.",
+"buttons": [
+"Import Bookmarks",
+"Skip import"
+],
+"right": [
+"Skip import"
+]
+},
+{
+"title": "What's new in 8.0",
+"text": "A redesigned editor and faster search are here.",
+"buttons": [
+"See What's New",
+"Got it"
+],
+"right": [
+"Got it"
+]
+},
+{
+"title": "We updated our privacy policy",
+"text": "Please review the changes to continue using the service.",
+"buttons": [
+"Review and Accept",
+"Decide Later"
+],
+"right": [
+"Decide Later"
+]
+},
+{
+"title": "Meet your new AI assistant",
+"text": "Write, summarize and brainstorm with one click.",
+"buttons": [
+"Try It",
+"Hide this"
+],
+"right": [
+"Hide this"
+]
+},
+{
+"title": "Follow us on social media",
+"text": "Don't miss updates and giveaways.",
+"buttons": [
+"Follow Us",
+"Not today"
+],
+"right": [
+"Not today"
+]
+},
+{
+"title": "You've read 3 free articles this month",
+"text": "Subscribe for unlimited access to all stories.",
+"buttons": [
+"Subscribe",
+"Sign In",
+"Dismiss"
+],
+"right": [
+"Dismiss"
+]
+},
+{
+"title": "Ad blocker detected",
+"text": "Our site relies on ads. Please turn off your blocker to continue.",
+"buttons": [
+"I've Disabled It",
+"Whitelist Site",
+"Continue Without"
+],
+"right": [
+"Continue Without"
+]
+},
+{
+"title": "Allow clipboard access?",
+"text": "The page wants to see text you copy.",
+"buttons": [
+"Allow",
+"Block"
+],
+"right": [
+"Block"
+]
+},
+{
+"title": "Disk Cleanup",
+"text": "You can free up 4.2 GB by removing temporary files.",
+"buttons": [
+"Clean Up Now",
+"Don't Remind Me Again"
+],
+"right": [
+"Don't Remind Me Again"
+]
+},
+{
+"title": "Driver update available",
+"text": "A newer graphics driver is available for your computer.",
+"buttons": [
+"Download",
+"Check Next Week"
+],
+"right": [
+"Check Next Week"
+]
+},
+{
+"title": "Upgrade your support plan",
+"text": "Get one-on-one help from a specialist.",
+"buttons": [
+"Learn More",
+"No Thanks"
+],
+"right": [
+"No Thanks"
+]
+},
+{
+"title": "How was your support chat?",
+"text": "Rate your conversation with Alex.",
+"buttons": [
+"Leave Feedback",
+"Skip"
+],
+"right": [
+"Skip"
+]
+},
+{
+"title": "Protect your account",
+"text": "Turn on two-step verification to keep your account safe.",
+"buttons": [
+"Set Up Now",
+"Not Right Now"
+],
+"right": [
+"Not Right Now"
+]
+},
+{
+"title": "Never miss a message",
+"text": "Turn on notifications to stay up to date with your team.",
+"buttons": [
+"Turn On",
+"Skip for Now"
+],
+"right": [
+"Skip for Now"
+]
+},
+{
+"title": "Get faster downloads",
+"text": "Install our Download Manager to resume broken downloads.",
+"buttons": [
+"Get Download Manager",
+"Close window"
+],
+"right": [
+"Close window"
+]
+},
+{
+"title": "Review Slack?",
+"text": "You installed Slack last week. Tell others what you think.",
+"buttons": [
+"Write a Review",
+"Not Yet"
+],
+"right": [
+"Not Yet"
+]
+},
+{
+"title": "Join our community",
+"text": "Chat with other players on our Discord server.",
+"buttons": [
+"Join Server",
+"No, close"
+],
+"right": [
+"No, close"
+]
+},
+{
+"title": "Go ad-free",
+"text": "Try Premium for one month at no cost.",
+"buttons": [
+"Try 1 Month Free",
+"Not for me"
+],
+"right": [
+"Not for me"
+]
+},
+{
+"title": "Java Update",
+"text": "Also install the SearchBar toolbar and make it your home page.",
+"buttons": [
+"Accept and Install",
+"Decline"
+],
+"right": [
+"Decline"
+]
+},
+{
+"title": "Use precise location?",
+"text": "Precise location gives better directions and nearby suggestions.",
+"buttons": [
+"Turn On",
+"Keep It Off"
+],
+"right": [
+"Keep It Off"
+]
+},
+{
+"title": "Make Mailbird your default mail app",
+"text": "Open email links from other apps here.",
+"buttons": [
+"Set as Default",
+"Don't ask again"
+],
+"right": [
+"Don't ask again"
+]
+},
+{
+"title": "Turn on photo backup",
+"text": "Automatically save your photos to the cloud.",
+"buttons": [
+"Turn On Backup",
+"Not interested right now"
+],
+"right": [
+"Not interested right now"
+]
+},
+{
+"title": "Cookie preferences",
+"text": "We store cookies on your device to improve this site.",
+"buttons": [
+"Allow Cookies",
+"Only Essential",
+"Cookie Settings"
+],
+"right": [
+"Only Essential"
+]
+},
+{
+"title": "Rate your experience",
+"text": "Tap a star to tell us how we are doing.",
+"buttons": [
+"Submit Rating",
+"Remind me later",
+"Close"
+],
+"right": [
+"Remind me later",
+"Close"
+]
+}
+]
