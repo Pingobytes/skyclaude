@@ -150,6 +150,13 @@ class SendInputBackend:
         if not paste(text, lambda: self._combo("control", "v")):
             self._type_keys(text)
 
+    def fix_tail(self, back: int, text: str) -> None:
+        """Quick write: take back the last characters (Backspace), then add text."""
+        for _ in range(back):
+            self._tap("delete")  # the name of Backspace here
+        if text:
+            self.paste_text(text)
+
     def selected_text(self) -> str:
         """Ctrl+C, read the text, put the old clipboard back. "" if nothing is selected."""
         from .clipboard import _Open, _read, _write

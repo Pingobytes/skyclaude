@@ -81,10 +81,10 @@ The round button in the corner:
 
 This works in almost any text field, also when the microphone is off.
 
-- **Hold Right Ctrl** alone and talk. When you let go, your words are in the text field, about 0.3 s later. The speech recognition runs on your computer, so nothing goes to Claude. "Um" and "uh" are left out.
-- **Hold Right Alt** alone and talk to let Claude write. If text is selected, Claude changes it as you say: "make it shorter", "friendlier", "translate to German". If nothing is selected, Claude writes new text from your words and the screen: "answer that I come on Friday". This takes about 1 s more.
+- **Hold Right Ctrl** alone and talk. The speech recognition runs on your computer, so nothing goes to Claude, and it works while you still hold the key. When you stop talking for 0.2 s, your words wait on the clipboard, so letting go only pastes them: they are there at once. If you let go while you still talk, it takes about 0.17 s. A quiet last word that comes late is added about 0.05 s later. "Um" and "uh" are left out.
+- **Hold Right Alt** alone and talk to let Claude write. If text is selected, Claude changes it as you say: "make it shorter", "friendlier", "translate to German". If nothing is selected, Claude writes new text from your words and the screen: "answer that I come on Friday". Claude begins when you stop talking, and its words are typed as they come: the first ones about 1 s after you let go. A new line in Claude's text is pasted, never pressed as Enter.
 
-A key counts only if you press no other key while you hold it, so Right Ctrl+C still copies. The text is pasted in one step, so a new line in it never presses Enter and never sends a chat message too early. In a terminal, the text only goes to the clipboard. To use other keys, set `quick_write_key` and `quick_ask_key` in the config (`""` switches a key off).
+A key counts only if you press no other key while you hold it, so Right Ctrl+C still copies. A new line never presses Enter, so nothing sends a chat message too early. In a terminal, the text only goes to the clipboard. To use other keys, set `quick_write_key` and `quick_ask_key` in the config (`""` switches a key off).
 
 ### Updates
 

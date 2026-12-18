@@ -205,6 +205,38 @@ class UInputBackend:
         self._refuse_when_locked()
         self._paste(text)
 
+    _staged: tuple | None = None  # the clipboard before stage_paste
+
+    def stage_paste(self, text: str) -> None:
+        """Quick write: the text waits on the clipboard, so that paste_staged() only presses Ctrl+V."""
+        if self._staged is None:
+            self._staged = (_read_clipboard(),)
+        _clipboard("wl-copy", data=text.encode())
+
+    def paste_staged(self) -> None:
+        self._refuse_when_locked()
+        self._key("control", True)
+        self._tap("v")
+        self._key("control", False)
+        time.sleep(0.25)  # let the app read the clipboard before it changes back
+        self.unstage()
+
+    def unstage(self) -> None:
+        if self._staged is None:
+            return
+        saved, self._staged = self._staged[0], None
+        if saved is None:
+            _clipboard("wl-copy", "--clear")
+        else:
+            _clipboard("wl-copy", "--type", saved[0], data=saved[1])
+
+    def fix_tail(self, back: int, text: str) -> None:
+        """Quick write: take back the last characters (Backspace), then add text."""
+        for _ in range(back):
+            self._tap("delete")  # the name of Backspace here
+        if text:
+            self._paste(text)
+
     def selected_text(self) -> str:
         """Ctrl+C with a mark on the clipboard: if the mark stays, nothing is selected. The old clipboard comes back."""
         self._refuse_when_locked()
