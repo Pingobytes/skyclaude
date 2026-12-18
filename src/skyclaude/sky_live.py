@@ -27,7 +27,7 @@ from PIL import Image, ImageChops, ImageStat
 from .act.mapping import Mapping
 from .brain import BrainConfig
 from .clock import ActionTiming
-from .commands import MUTATING, LineParser, Rejected
+from .commands import MUTATING, Command, LineParser, Rejected
 from .guess import SETTINGS
 from .desktop import IS_WINDOWS, apps, kwin, part, settings
 from .providers.base import ProviderError
@@ -82,6 +82,8 @@ STRIP = 3  # pictures in the film strip
 WATCH_LIMIT_S = 30 * 60
 STALE = 14.0  # mean color difference around the target that makes a click stale
 HANDS_OFF_S = 0.6
+AHEAD_WAIT_S = 1.0  # Claude's first command comes after about 1 s
+AHEAD_MOST = 6  # a dialog has few buttons; a page with more is not asked about ahead
 
 
 @dataclass
@@ -118,6 +120,7 @@ class LiveBrain(SkyBrain):
         self.talker, self.system, self.session = provider, system, session
         self.talk = self.spare = None
         self.inbox: list[Words] = []
+        self.ahead = {}
         self.wake = asyncio.Event()
         self.state = "idle"  # idle | work | watch
         self.waiting_for = ""
@@ -682,6 +685,8 @@ class LiveBrain(SkyBrain):
         if self.state == "idle" and not self.inbox:
             return  # you took the words back
         self.base, self.did = getattr(self.names, "seen", None) if self._current_names() else None, []
+        self._ahead = asyncio.ensure_future(self._judge_ahead(frame))
+        self._ahead.add_done_callback(lambda t: t.cancelled() or t.exception())
         self.said_yes = False
         self.reported = len(self.confirmed)
         self.before = self.state
@@ -780,7 +785,7 @@ class LiveBrain(SkyBrain):
                 now = self.clock.now()
                 first_at = first_at or time.monotonic()
                 self.print(f"cmd {number}.{count}  {p.raw}")
-                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                context = self._context()
                 if planned:
                     context += f"\nThe picture is older than these actions. They run before the next action: {'; '.join(planned[-12:])}"
                 a = asyncio.create_task(self._assess(p, frame, context))
@@ -1102,6 +1107,74 @@ class LiveBrain(SkyBrain):
     # -------------------------------------------------------------------- safety
     known: Known | None = None  # answers of the second model that are still true
 
+    ahead: dict[tuple, asyncio.Future]  # question -> answer of the second model, asked while Claude looked
+    _ahead: asyncio.Future | None = None
+    _ahead_for: tuple = ()  # the window and buttons of the last questions ahead
+    judge_ahead = True
+
+    def _context(self) -> str:
+        return f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+
+    async def _judge_ahead(self, frame: Frame) -> None:
+        """A new dialog: while Claude looks at it, ask the second model the question that a tap on each of its buttons
+        will ask: the same words, the same task, the same picture. The tap then takes the answer and waits for nothing."""
+        if not self.judge_ahead or getattr(self.gate, "mode", "") == "off":
+            return
+        end = time.monotonic() + AHEAD_WAIT_S  # the names of the new window come a little late; Claude needs longer
+        while not self._current_names() and (left := end - time.monotonic()) > 0:
+            names = self.names
+            if self._reading is not None and not self._reading.done():
+                await asyncio.wait([self._reading], timeout=left)
+                continue
+            if names is not None and names.window and names.t >= self.names_since:  # fresh names
+                if names.window == self.active:
+                    return  # this window has no buttons in the list
+                try:
+                    now = await asyncio.to_thread(kwin.active_id)
+                except Exception:
+                    return
+                if now == names.window:  # the dialog came just after the look began
+                    self.active = now
+                    continue
+            await asyncio.sleep(0.05)
+            self._read_names()
+        if not self._current_names():
+            return
+        names = self.names
+        buttons = [i for i in names.items if i.role in {"button", "push button"} and i.name.strip() and not HARMLESS.fullmatch(i.name.strip().lower())]
+        if not buttons or len(buttons) > AHEAD_MOST or SYSTEM_WINDOWS.search(names.place):
+            return
+        if (now := (names.window, frozenset(i.name for i in buttons))) == self._ahead_for:
+            return  # asked at an earlier look; a tap there asks by itself
+        self._ahead_for = now
+        if len(self.ahead) > 64:
+            self.ahead = {k: t for k, t in self.ahead.items() if not t.done()}
+        context = self._context()
+        for item in buttons:
+            cmd = Command("tap", {"text": item.name, "texts": [item.name]}, f'tap "{item.name}"')
+            k = (cmd.raw, context, id(frame), frame.t)
+            if k in self.ahead or (self.known is not None and self.known.has(self._question(cmd, None))):
+                continue
+            self.ahead[k] = task = asyncio.ensure_future(self.gate.assess(cmd, frame, context))
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        self._log("ahead", buttons=len(buttons))
+
+    async def _risk(self, cmd, frame: Frame, context: str) -> Verdict:
+        """The answer of the second model: from the question asked ahead, if it was the same one."""
+        task = self.ahead.pop((cmd.raw, context, id(frame), frame.t), None)
+        if task is not None:
+            began = time.perf_counter()
+            try:
+                v = await asyncio.shield(task)
+                return Verdict(v.action, v.reason, v.risk, (time.perf_counter() - began) * 1000, f"{v.backend}, asked ahead")
+            except Exception:
+                pass
+        return await self.gate.assess(cmd, frame, context)
+
+    @staticmethod
+    def _sure(verdict: Verdict) -> bool:
+        return verdict.action == "allow" and verdict.risk == 0.0 and not verdict.backend.startswith("local")
+
     @staticmethod
     async def _same_answer() -> Verdict:
         return Verdict("allow", "", 0.0, 0.0, "checked before, same window")
@@ -1165,8 +1238,8 @@ class LiveBrain(SkyBrain):
         key = None if cmd.verb != "click" and "They run before the next action" in context else self._question(cmd, what)
         if self.known is not None and self.known.has(key):
             return await self._same_answer()
-        verdict = await self.gate.assess(cmd, frame, context)
-        if self.known is not None and verdict.action == "allow" and verdict.risk == 0.0 and not verdict.backend.startswith("local"):
+        verdict = await self._risk(cmd, frame, context)
+        if self.known is not None and self._sure(verdict):
             self.known.add(key)
         return verdict
 

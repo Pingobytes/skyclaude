@@ -239,6 +239,26 @@ def test_the_second_model_is_asked_once_for_a_harmless_button_and_always_for_a_g
         assert sorted(brain.gate.checked) == asked
 
 
+def test_the_buttons_of_a_new_dialog_are_checked_while_claude_looks():
+    """The tap does not wait for the second model: it answered the same question during the look.
+    This works in a task with a condition and for a grave button, too: there the answers are never kept for later."""
+    ignore, update = Item("push button", "Ignore", 0, 0, 100, 40, "a"), Item("push button", "Install update", 0, 100, 100, 40, "a")
+    brain = make(['tap "Ignore"', 'done "ok"'])
+    brain.known, brain.judge_ahead = Known(), True
+    asked = []
+
+    async def risk(cmd, frame, context):
+        asked.append((cmd.raw, time.monotonic()))
+        await asyncio.sleep(0.2)
+        return 0.0, 200.0, "test"
+
+    brain.gate.risk = risk
+    Window(brain, seen(ignore, update), lambda cmd, s: None)
+    asyncio.run(run_job(brain, Words("if a dialog asks for an update, close it")))
+    assert sorted(raw for raw, _ in asked) == ['tap "Ignore"', 'tap "Install update"']  # each once: the tap used the answer from before
+    assert brain.executor.ran[0] == 'tap "Ignore"'
+
+
 def test_a_known_button_that_comes_with_an_earlier_step():
     compare, show = Item("button", "Compare", 0, 0, 100, 40, "a"), Item("button", "Offers", 0, 100, 100, 40, "a")
     pay = Item("button", "Pay now", 0, 50, 100, 40, "a")

@@ -121,6 +121,7 @@ def make(answers, idle=lambda: 99.0):
     brain.video = video
     brain.open(None, "", SimpleNamespace(history=[]))
     brain.talk = Talk(answers)
+    brain.judge_ahead = False  # its own tests: test_proof.py
     return brain
 
 
