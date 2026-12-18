@@ -29,7 +29,7 @@ from .kwin import screen_locked
 
 WORKER = Path(__file__).with_name("video_worker.py")
 SYSTEM_PYTHON = "/usr/bin/python3"
-RING_FPS = 12.0  # how often a changed picture is encoded for the planner
+RING_FPS = 30.0  # how often a changed picture is encoded for the planner
 CHANGE = 6  # gray difference (0..255) of one thumbnail cell that counts as a real screen change
 REGION_CHANGE = 12.0  # the same for a small watched region
 COLOR_TOLERANCE = 60  # per channel

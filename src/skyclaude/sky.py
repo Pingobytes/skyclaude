@@ -27,6 +27,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from io import BytesIO
 from pathlib import Path
@@ -878,7 +879,10 @@ class SkyExecutor(Executor):
             threading.Thread(target=load, name="skyclaude-hand", daemon=True).start()
 
     quick = None  # linux/quick.py, loaded in 2 s when a request comes to Claude
+    fast = None  # linux/fast_brain.py, optional Tier-2 local reasoner
+    _warmer = ThreadPoolExecutor(max_workers=2, thread_name_prefix="skyclaude-warm")  # persistent threads: bwrap --die-with-parent tracks the spawning thread!
     reactor = None  # linux/react.py
+    goal = ""
 
     def warm_quick(self) -> None:
         if not self.live or not can_expect():
@@ -888,26 +892,93 @@ class SkyExecutor(Executor):
         quick = SkyExecutor.quick = SkyExecutor.quick or Quick()
         if quick.ready():
             quick.rest()
+        else:
+            def load() -> None:
+                try:
+                    quick.start(lambda: self.killswitch.stopped)
+                except RuntimeError:
+                    pass  # `expect` says why
+
+            if not quick.lock.locked():
+                self._warmer.submit(load)
+        self._warm_fast()
+
+    _fast_failed_at = float("-inf")
+
+    def _warm_fast(self) -> None:
+        if not self.live or IS_WINDOWS or time.monotonic() - self._fast_failed_at < 60.0:
+            return
+        from .linux import fast_brain
+
+        if not fast_brain.installed():
+            return
+        fast = SkyExecutor.fast = SkyExecutor.fast or fast_brain.FastBrain()
+        if fast.ready():
+            fast.rest()
             return
 
-        def load() -> None:
+        def load_fast() -> None:
             try:
-                quick.start(lambda: self.killswitch.stopped)
-            except RuntimeError:
-                pass  # `expect` says why
+                fast.start(lambda: self.killswitch.stopped)
+            except Exception as exc:
+                SkyExecutor._fast_failed_at = time.monotonic()
+                self.on_decision({"fast_start_error": str(exc)[:200]})
 
-        threading.Thread(target=load, name="skyclaude-quick", daemon=True).start()
+        if not fast.lock.locked():
+            self._warmer.submit(load_fast)
 
     windows = None  # kwin.WindowWatch while lines of `expect` wait
+    _watching_news = False
 
     def forget_lines(self) -> None:
         """The task is over."""
-        if self.reactor is not None and self.reactor.lines:
+        if self.reactor is not None and self.reactor.active:
             self.reactor.clear()
+        if self._watching_news and self.video.eyes is not None:
             self.video.eyes.tell_news(None)
+        self._watching_news = False
         if self.windows is not None:
             windows, self.windows = self.windows, None
             threading.Thread(target=windows.stop, daemon=True).start()
+
+    async def _attach_watch(self) -> None:
+        from .linux.react import News
+
+        if not self._watching_news and self.video.eyes is not None:
+            self._watching_news = True
+            self.video.eyes.tell_news(lambda n: self.reactor.see(News([(t, tuple(b)) for t, b in n["lines"]], [(t, tuple(b)) for t, b in n["labels"]], tuple(n["box"]), n["t"])))
+        if self.windows is None and self.names is not None:
+            try:
+                self.windows = await asyncio.to_thread(kwin.WindowWatch(lambda info: (self.reactor.window(info), self.on_window(info))).start)
+            except Exception:
+                self.windows = None
+
+    async def arm_fast_watch(self, goal: str) -> None:
+        """Arm the local reactor with Tier-2 fast reasoning when entering watch mode, even if Claude wrote no `expect` lines."""
+        if not self.live or IS_WINDOWS or not goal or self.video.eyes is None:
+            return
+        from .linux import fast_brain
+        from .linux.react import Reactor
+
+        if not fast_brain.installed():
+            return
+        self._warm_fast()
+        if SkyExecutor.fast is None:
+            return
+
+        def click(x: float, y: float) -> None:
+            before = kwin.pointer()
+            self.backend.click_at(x, y)
+            self.backend.move_to(*before)
+
+        if self.reactor is None:
+            self._last_hit = self._last_hit or {"id": None, "below": [], "t": float("-inf"), "at": (0.0, 0.0), "checks": 0}
+            self.reactor = Reactor(SkyExecutor.quick, self.names, self._global, click, lambda: self.should_stop(), lambda: self.user_idle(),
+                                   lambda *a: self.on_rule(*a), OWN, self._last_hit, log=lambda **kw: self.on_decision(kw), fast=SkyExecutor.fast, goal=goal)
+        else:
+            self.reactor.fast = SkyExecutor.fast
+        self.reactor.watch(goal)
+        await self._attach_watch()
 
     async def _expect(self, cmd: Command, frame) -> None:
         """Claude thinks once, before. From then on this computer recognises the situation and reacts."""
@@ -930,21 +1001,19 @@ class SkyExecutor(Executor):
             self.backend.click_at(x, y)
             self.backend.move_to(*before)
 
+        self._warm_fast()
         if self.reactor is None:
             self._last_hit = self._last_hit or {"id": None, "below": [], "t": float("-inf"), "at": (0.0, 0.0), "checks": 0}
             self.reactor = Reactor(quick, self.names, self._global, click, lambda: self.should_stop(), lambda: self.user_idle(), lambda *a: self.on_rule(*a), OWN, self._last_hit,
-                                   log=lambda **kw: self.on_decision(kw))
-        new = not self.reactor.lines
+                                   log=lambda **kw: self.on_decision(kw), fast=SkyExecutor.fast, goal=self.goal)
+        else:
+            self.reactor.fast = SkyExecutor.fast
+            self.reactor.goal = self.goal
         if len(self.reactor.lines) >= 16 and cmd.args["when"].lower() not in self.reactor.lines:
             raise RuntimeError("too many lines")
+        self.reactor.quick = quick
         self.reactor.add(Line(cmd.args["when"], cmd.args["press"]))
-        if new:
-            eyes.tell_news(lambda n: self.reactor.see(News([(t, tuple(b)) for t, b in n["lines"]], [(t, tuple(b)) for t, b in n["labels"]], tuple(n["box"]), n["t"])))
-            if self.windows is None and self.names is not None:
-                try:
-                    self.windows = await asyncio.to_thread(kwin.WindowWatch(lambda info: (self.reactor.window(info), self.on_window(info))).start)
-                except Exception:
-                    self.windows = None  # the text reader still sees it, a little later
+        await self._attach_watch()
 
     on_decision = staticmethod(lambda what: None)
     on_window = staticmethod(lambda info: None)  # sky_live: a look at an older picture can stop
@@ -1370,6 +1439,8 @@ class Session:
             SkyExecutor.hand.stop()
         if SkyExecutor.quick is not None:
             SkyExecutor.quick.stop()
+        if SkyExecutor.fast is not None:
+            SkyExecutor.fast.stop()
         await aclose_all()
         for x in (self.tele, self.tasks):
             if x is not None:

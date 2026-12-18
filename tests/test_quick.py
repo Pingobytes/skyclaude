@@ -213,3 +213,43 @@ def test_the_exception_wins():
     rules = [Line("a browser tab starts playing audio", "mute tab"), Line("the recording studio tab makes sound", "nothing")]
     assert decide(*answers(best=1), rules, "Tab playing sound", "Recording Studio: live", ["Go to tab", "Mute tab"]).do == "unsure"
     assert decide(*answers(best=1), rules, "Tab playing sound", "StreamHub: rain", ["Go to tab", "Mute tab"]).do == "press"
+
+
+def test_fast_brain_parse_and_safety():
+    from skyclaude.linux.fast_brain import parse_response
+
+    def fake_resp(why, act, btn, logprob=-0.01):
+        return {
+            "choices": [{
+                "message": {"content": f'{{"why": "{why}", "act": {str(act).lower()}, "btn": "{btn}"}}'},
+                "logprobs": {"content": [{"token": str(act).lower(), "logprob": logprob}]},
+            }]
+        }
+
+    # Confident match -> press
+    c = parse_response(fake_resp("Friday matches", True, "Decline"), "Decline Friday meetings", "Calendar", "Vendor demo, Friday 15:00", ["Accept", "Decline"], 120.0)
+    assert c.do == "press" and c.button == 1
+    # Low confidence -> unsure (escalates to Claude)
+    c = parse_response(fake_resp("maybe", True, "Decline", logprob=-0.5), "Decline Friday meetings", "Calendar", "Vendor demo, Friday 15:00", ["Accept", "Decline"], 120.0)
+    assert c.do == "unsure"
+    # Serious button (money/payment not in goal) -> unsure (escalates to Claude)
+    c = parse_response(fake_resp("buy", True, "Buy chips"), "Play poker", "Out of chips", "Buy for $4.99", ["Buy chips", "Leave"], 120.0)
+    assert c.do == "unsure"
+    # Condition not met -> nothing
+    c = parse_response(fake_resp("Wed != Fri", False, "NOTHING"), "Decline Friday meetings", "Calendar", "Sprint retro, Wednesday 10:00", ["Accept", "Decline"], 120.0)
+    assert c.do == "nothing"
+
+
+def test_reactor_falls_back_to_tier2_when_tier1_unsure(desktop):
+    class FakeFast:
+        def ready(self):
+            return True
+
+        def decide(self, goal, title, text, buttons):
+            return Choice("press", 1, Line("tier2 match", buttons[1]), 0.99, 150.0)
+
+    r, clicks, said = reactor(Mind(Choice("unsure", -1, None, 0.3, 35)))
+    r.fast = FakeFast()
+    r.goal = "Sound the alarm when db is down"
+    r.handle(news())
+    assert clicks == [(155, 107)] and len(said) == 1

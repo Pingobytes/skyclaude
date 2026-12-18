@@ -13,12 +13,12 @@ from dataclasses import dataclass, field
 from ..desktop import kwin
 from ..safety.plain import SYSTEM_WINDOWS
 from .names import same_name
-from .quick import Line
+from .quick import Choice, Line
 
 ROLES = {"button", "link", "list item", "radio button", "toggle button", "check box", "menu item", "page tab", "icon", "switch", "table cell"}
 SAME_S = 1.5  # the same thing with the same buttons: only once in this time
 GHOST_S = 0.6
-WINDOW_TRIES = 8  # times 10 ms
+WINDOW_TRIES = 25  # times 3 ms
 WINDOW_MOST = 25  # more names than this: a whole program, not a message
 
 
@@ -56,18 +56,34 @@ class Reactor:
     decided_at: float = float("-inf")  # the quick mind answered (Claude's next look waits for it)
     answer: tuple = ("", "")  # what it did then, and the title of the window
     log: Callable[..., None] = lambda **_: None
+    fast: object = None  # optional Tier-2 local reasoner (linux/fast_brain.py)
+    goal: str = ""  # full user goal for Tier-2 reasoning
 
     def __post_init__(self) -> None:
         self._wake, self._new, self._thread, self._done, self._left = threading.Event(), None, None, {}, (None, 0.0)
 
-    def add(self, line: Line) -> None:
-        self.lines[line.when.lower()] = line
+    @property
+    def active(self) -> bool:
+        return bool(self.lines) or (self.fast is not None and bool(self.goal))
+
+    def _ensure_thread(self) -> None:
         if self._thread is None or not self._thread.is_alive():
             self._thread = threading.Thread(target=self._run, name="skyclaude-react", daemon=True)
             self._thread.start()
 
+    def add(self, line: Line) -> None:
+        self.lines[line.when.lower()] = line
+        self._ensure_thread()
+
+    def watch(self, goal: str) -> None:
+        """Arm Tier-2 local reasoning for a watch task even when Claude wrote no `expect` lines."""
+        self.goal = goal
+        if self.active:
+            self._ensure_thread()
+
     def clear(self) -> None:
         self.lines = {}
+        self.goal = ""
         self._wake.set()
 
     def see(self, news: News) -> None:
@@ -77,15 +93,15 @@ class Reactor:
 
     def window(self, info: dict) -> None:
         """A window got the keyboard: its names come long before a picture of it is read (kwin.WindowWatch)."""
-        if self.lines and not self.stopped() and info.get("pid") not in self.own:
+        if self.active and not self.stopped() and info.get("pid") not in self.own:
             self.see(News([], [], None, info["t"], info))
 
     def _run(self) -> None:
-        while self.lines:
+        while self.active:
             self._wake.wait(1.0)
             self._wake.clear()
             news, self._new = self._new, None
-            if news is None or not self.lines or self.stopped():
+            if news is None or not self.active or self.stopped():
                 continue
             try:
                 self.handle(news)
@@ -124,7 +140,7 @@ class Reactor:
             seen = self.names.look() if self.names is not None else None
             if seen is not None and seen.window == info["id"] and seen.items:
                 break
-            time.sleep(0.01)  # the program names its buttons a moment after the window shows
+            time.sleep(0.003)  # the program names its buttons a moment after the window shows
         else:
             return "", "", [], ""
         items = [i for i in seen.items if i.role in ROLES and i.name.strip()]
@@ -141,16 +157,25 @@ class Reactor:
         key, now = (text[:80], tuple(b[0] for b in buttons)), time.monotonic()
         if not buttons or now - self._done.get(key, float("-inf")) < SAME_S or SYSTEM_WINDOWS.search(title):
             return
-        if self._left[0] == (*key, *self.lines) and now - self._left[1] < 5:  # the same again: the answer would be the same
+        if self._left[0] == (*key, *self.lines, self.goal) and now - self._left[1] < 5:  # the same again: the answer would be the same
             return
-        if not (rules := list(self.lines.values())):  # cleared a moment ago
+        if not self.active:  # cleared a moment ago
             return
-        got = self.quick.decide(rules, title, text, [b[0] for b in buttons])
+        rules = list(self.lines.values())
+        if rules and self.quick is not None:
+            got, tier = self.quick.decide(rules, title, text, [b[0] for b in buttons]), 1
+        else:
+            got, tier = Choice("unsure"), 0
+        if got.do == "unsure" and self.fast is not None and self.fast.ready() and self.goal and (window or time.monotonic() - news.t < 0.5):
+            try:
+                got, tier = self.fast.decide(self.goal, title, text, [b[0] for b in buttons]), 2
+            except Exception as exc:
+                self.log(fast_error=str(exc)[:200])
         self.decided_at, self.answer = time.monotonic(), (got.do, title)
-        self.log(do=got.do, text=text[:120], sure=round(got.sure, 2), ms=round(got.ms), line=got.line.when if got.line else "", title=title[:60], buttons=[b[0][:30] for b in buttons[:8]],
+        self.log(do=got.do, tier=tier, text=text[:120], sure=round(got.sure, 2), ms=round(got.ms), line=got.line.when if got.line else "", title=title[:60], buttons=[b[0][:30] for b in buttons[:8]],
                  named=bool(window), read_ms=round((now - news.t) * 1000))
         if got.do != "press":
-            self._left = (*key, *self.lines), now
+            self._left = (*key, *self.lines, self.goal), now
             return
         name, x, y = buttons[got.button]
         while self.idle() < 0.3:  # your hands come first
@@ -160,7 +185,7 @@ class Reactor:
         over = kwin.window_at(x, y) or {}
         top, now = over.get("id"), time.monotonic()
         behind = top != self.last["id"] and top in self.last["below"]
-        if (self.stopped() or not self.lines or over.get("pid") in self.own or over.get("closing") or (window and top != window)
+        if (self.stopped() or not self.active or over.get("pid") in self.own or over.get("closing") or (window and top != window)
                 or (top == self.last["id"] and now - self.last["t"] < 0.3 and abs(x - self.last["at"][0]) < 125 and abs(y - self.last["at"][1]) < 60)
                 or (not window and behind and news.t - self.last["t"] < GHOST_S)):
             return

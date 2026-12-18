@@ -82,7 +82,7 @@ STRIP = 3  # pictures in the film strip
 WATCH_LIMIT_S = 30 * 60
 STALE = 14.0  # mean color difference around the target that makes a click stale
 HANDS_OFF_S = 0.6
-QUICK_FIRST_S = 0.3  # the small model answers a new window in about 0.1 s
+QUICK_FIRST_S = 0.4  # Tier-1 answers in ~60 ms, Tier-2 in ~220 ms
 AHEAD_WAIT_S = 1.0  # Claude's first command comes after about 1 s
 AHEAD_MOST = 6  # a dialog has few buttons; a page with more is not asked about ahead
 
@@ -555,7 +555,7 @@ class LiveBrain(SkyBrain):
         shown = self.clock.from_mono(self._window_t)
 
         def waiting() -> bool:
-            if reactor is not None and reactor.lines and reactor.decided_at < self._window_t:
+            if reactor is not None and getattr(reactor, "active", bool(reactor.lines)) and reactor.decided_at < self._window_t:
                 return True
             changed = getattr(self.video, "changed_at", 0.0)
             if changed <= self._window_t:  # a picture taken after the window came can still be from before the screen showed it
@@ -564,7 +564,7 @@ class LiveBrain(SkyBrain):
             return newest is None or newest.t < max(shown, self.clock.from_mono(changed))  # Claude must see the new window
 
         while waiting() and time.monotonic() < end:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.003)
 
     DOUBT_S = (3.0, 10.0, 30.0)  # the last action should bring something, and nothing comes: look again after this time
     doubts: list[float] = []
@@ -647,7 +647,7 @@ class LiveBrain(SkyBrain):
             else:
                 lines.append(f"You watch for: {self.waiting_for!r}. The screen changed.")
                 reactor = getattr(self.executor, "reactor", None)
-                if reactor is not None and reactor.lines and self._window_t and reactor.decided_at >= self._window_t and reactor.answer[0] in {"unsure", "ask"} \
+                if reactor is not None and getattr(reactor, "active", bool(reactor.lines)) and self._window_t and reactor.decided_at >= self._window_t and reactor.answer[0] in {"unsure", "ask"} \
                         and reactor.answer[1] and self._hinted < reactor.decided_at:
                     self._hinted = reactor.decided_at  # once
                     lines.append(f"The new window {reactor.answer[1][:60]!r} fits none of your expect lines for sure; they will not answer it. Answer it yourself now if the task needs it.")
@@ -736,6 +736,9 @@ class LiveBrain(SkyBrain):
         if words:
             self.current = words[-1]
             self.task = " / ".join(w.text for w in words) if self.state == "idle" else f"{self.task} / {words[-1].text}"[-600:]
+            self.executor.goal = self.task
+            if getattr(self.executor, "reactor", None) is not None:
+                self.executor.reactor.goal = self.task
             self.idle_looks, self.state, self.unseen_done, self.checks, self.sure_it_ends = 0, "work", False, 0, False
             self.began, self.doubts = time.monotonic(), []
         self.sent_t, self.looked_at = frame.t, time.monotonic()
@@ -920,6 +923,8 @@ class LiveBrain(SkyBrain):
             if self.state != "watch":
                 self.print(f"watching: {watching}")
             self.state, self.waiting_for, self.sure_it_ends = "watch", watching, False
+            if hasattr(self.executor, "arm_fast_watch"):
+                await self.executor.arm_fast_watch(self.task)
             if acted or self.before == "work":
                 self.doubts = list(self.DOUBT_S) if not rules else []
             if acted:

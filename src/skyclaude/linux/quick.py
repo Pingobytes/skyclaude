@@ -142,7 +142,7 @@ def command(sock: Path) -> list[str]:
     """No network, no files of yours. The first thing that Linux ends if memory is short."""
     cache = HOME / "cache"  # compiled parts for the graphics card: the first start takes some seconds longer
     cache.mkdir(parents=True, exist_ok=True)
-    run = [str(SERVER), "-m", str(HOME / MODEL), "--host", str(sock), "-ngl", "99", "-c", "2048", "--parallel", "1", "--no-webui", "--cache-ram", "0"]
+    run = [str(SERVER), "-m", str(HOME / MODEL), "--host", str(sock), "-ngl", "99", "-c", "2048", "--parallel", "1", "--no-webui", "--cache-ram", "0", "-fa", "on"]
     if not shutil.which("bwrap"):
         return run
     here = str(HOME)
