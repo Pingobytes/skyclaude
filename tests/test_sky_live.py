@@ -429,7 +429,8 @@ def test_the_small_model_answers_a_new_window_before_claude_looks_again():
         async def decide():
             await asyncio.sleep(0.05)
             reactor.decided_at = time.monotonic()
-            brain.ring.push(Frame(jpeg=jpeg(), width=320, height=200, t=brain.clock.now(), changed=True))  # a picture of the window
+            brain.video.changed_at = time.monotonic()  # the screen shows the window
+            brain.ring.push(Frame(jpeg=jpeg(), width=320, height=200, t=brain.clock.now(), changed=True))  # and this picture has it
         began = time.monotonic()
         await asyncio.gather(brain._quick_first(), decide())
         return time.monotonic() - began
@@ -440,3 +441,14 @@ def test_the_small_model_answers_a_new_window_before_claude_looks_again():
     began = time.monotonic()
     asyncio.run(brain._quick_first())
     assert 0.25 < time.monotonic() - began < 0.5
+
+
+def test_claude_hears_once_that_its_lines_do_not_fit_a_new_window():
+    brain = make([])
+    brain.state, brain.waiting_for, brain._window_t = "watch", "messages", time.monotonic()
+    brain.executor.reactor = SimpleNamespace(lines={"a call": 1}, decided_at=time.monotonic() + 0.01, answer=("unsure", "Round 6"))
+    frame = brain.ring.newest()
+    first, second = (asyncio.run(brain._news(frame, "")) for _ in range(2))
+    assert "'Round 6' fits none of your expect lines" in first and "fits none" not in second
+    brain.executor.reactor.answer, brain.executor.reactor.decided_at = ("unsure", ""), time.monotonic() + 0.02  # text on the screen, not a window
+    assert "fits none" not in asyncio.run(brain._news(frame, ""))

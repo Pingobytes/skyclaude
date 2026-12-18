@@ -255,7 +255,9 @@ def test_the_buttons_of_a_new_dialog_are_checked_while_claude_looks():
     brain.gate.risk = risk
     Window(brain, seen(ignore, update), lambda cmd, s: None)
     asyncio.run(run_job(brain, Words("if a dialog asks for an update, close it")))
-    assert sorted(raw for raw, _ in asked) == ['tap "Ignore"', 'tap "Install update"']  # each once: the tap used the answer from before
+    raws = [raw for raw, _ in asked]
+    assert raws[:2] == ['tap "Ignore"', 'tap "Install update"']  # asked ahead, one question for each
+    assert raws.count('tap "Ignore"') == raws.count('tap "Install update"')  # the tap itself asked nothing: it used the answer from before
     assert brain.executor.ran[0] == 'tap "Ignore"'
 
 

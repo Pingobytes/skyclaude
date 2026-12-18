@@ -18,7 +18,7 @@ import asyncio
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
 
@@ -534,7 +534,7 @@ class LiveBrain(SkyBrain):
                 pass
 
     looked_at = 0.0
-    _parsed, _streaming, _preempted, _window_t = 0, False, False, 0.0
+    _parsed, _streaming, _preempted, _window_t, _hinted = 0, False, False, 0.0, 0.0
 
     def new_window(self, info: dict) -> None:
         """A window got the keyboard (kwin.WindowWatch). If Claude still looks at a picture from before it and has written
@@ -557,8 +557,11 @@ class LiveBrain(SkyBrain):
         def waiting() -> bool:
             if reactor is not None and reactor.lines and reactor.decided_at < self._window_t:
                 return True
+            changed = getattr(self.video, "changed_at", 0.0)
+            if changed <= self._window_t:  # a picture taken after the window came can still be from before the screen showed it
+                return True
             newest = self.ring.newest()
-            return newest is None or newest.t < shown  # Claude must see the new window
+            return newest is None or newest.t < max(shown, self.clock.from_mono(changed))  # Claude must see the new window
 
         while waiting() and time.monotonic() < end:
             await asyncio.sleep(0.01)
@@ -643,6 +646,11 @@ class LiveBrain(SkyBrain):
                              "the action probably had no effect: do it again or in another way. If it only needs time, watch again.")
             else:
                 lines.append(f"You watch for: {self.waiting_for!r}. The screen changed.")
+                reactor = getattr(self.executor, "reactor", None)
+                if reactor is not None and reactor.lines and self._window_t and reactor.decided_at >= self._window_t and reactor.answer[0] in {"unsure", "ask"} \
+                        and reactor.answer[1] and self._hinted < reactor.decided_at:
+                    self._hinted = reactor.decided_at  # once
+                    lines.append(f"The new window {reactor.answer[1][:60]!r} fits none of your expect lines for sure; they will not answer it. Answer it yourself now if the task needs it.")
             self.still_for = 0.0
         if self.unseen_done:
             lines.append("You wrote done before you saw the result. If the last picture shows it, write done again. If not, repair it.")
@@ -1146,7 +1154,6 @@ class LiveBrain(SkyBrain):
 
     ahead: dict[tuple, asyncio.Future]  # question -> answer of the second model, asked while Claude looked
     _ahead: asyncio.Future | None = None
-    _ahead_for: tuple = ()  # the window and buttons of the last questions ahead
     judge_ahead = True
 
     def _context(self) -> str:
@@ -1181,24 +1188,30 @@ class LiveBrain(SkyBrain):
         buttons = [i for i in names.items if i.role in {"button", "push button"} and i.name.strip() and not HARMLESS.fullmatch(i.name.strip().lower())]
         if not buttons or len(buttons) > AHEAD_MOST or SYSTEM_WINDOWS.search(names.place):
             return
-        if (now := (names.window, frozenset(i.name for i in buttons))) == self._ahead_for:
-            return  # asked at an earlier look; a tap there asks by itself
-        self._ahead_for = now
         if len(self.ahead) > 64:
             self.ahead = {k: t for k, t in self.ahead.items() if not t.done()}
-        context = self._context()
+        context, window = self._context(), self._window_now()
         for item in buttons:
             cmd = Command("tap", {"text": item.name, "texts": [item.name]}, f'tap "{item.name}"')
-            k = (cmd.raw, context, id(frame), frame.t)
-            if k in self.ahead or (self.known is not None and self.known.has(self._question(cmd, None))):
+            k = (cmd.raw, context, window)
+            if window is None or k in self.ahead or (self.known is not None and self.known.has(self._question(cmd, None))):
                 continue
-            self.ahead[k] = task = asyncio.ensure_future(self.gate.assess(cmd, frame, context))
+            # A picture of its own for each: questions about the same picture go together, and one doubt asks all again.
+            self.ahead[k] = task = asyncio.ensure_future(self.gate.assess(cmd, replace(frame, meta=dict(frame.meta)), context))
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
         self._log("ahead", buttons=len(buttons))
 
+    def _window_now(self) -> tuple | None:
+        """Everything that the program says its window shows now: the same words, buttons and states are the same window."""
+        seen = getattr(self.names, "seen", None)
+        if not self._current_names() or seen is None:
+            return None
+        return seen.window, seen.place, tuple(sorted((i.role, i.name, i.state) for i in seen.items)), tuple(t.text for t in seen.texts)
+
     async def _risk(self, cmd, frame: Frame, context: str) -> Verdict:
-        """The answer of the second model: from the question asked ahead, if it was the same one."""
-        task = self.ahead.pop((cmd.raw, context, id(frame), frame.t), None)
+        """The answer of the second model: from the question asked ahead, if it was the same question about the same window."""
+        window = self._window_now()
+        task = self.ahead.pop((cmd.raw, context, window), None) if window is not None else None
         if task is not None:
             began = time.perf_counter()
             try:
