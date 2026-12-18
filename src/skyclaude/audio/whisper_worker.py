@@ -36,7 +36,7 @@ def repeats(text: str) -> bool:
 
 
 BACKUP = "Systran/faster-whisper-small"  # on the processor: 0.2 s, a little less exact
-SLOW_S, SLOW_TIMES, PAUSE_S = 0.4, 2, 60.0
+SLOW_S, SLOW_TIMES, PAUSE_S = 1.2, 3, 60.0
 
 
 class Ears:
@@ -101,7 +101,7 @@ def main(model_name: str) -> None:
 
     def load(backup: bool):
         nonlocal error
-        name, device, compute = (BACKUP, "cpu", "int8") if backup else (model_name, "cuda", "int8_float16") if card else (model_name, "cpu", "int8")
+        name, device, compute = (BACKUP, "cpu", "int8") if backup else (model_name, "cuda", "int8") if card else (model_name, "cpu", "int8")
         if backup and not card:
             return None  # there is nothing better to wait for
         for attempt in (name, model_name) if backup else (name,):  # the small one may not be on this disk
@@ -132,7 +132,8 @@ def main(model_name: str) -> None:
                 window(seconds)
             except (ImportError, AttributeError):
                 pass  # another version of faster-whisper: the normal speed
-            segments, _ = model.transcribe(audio, language=language, beam_size=1, vad_filter=True, condition_on_previous_text=False,
+            beam = 2 if model.model.device == "cpu" else 3
+            segments, _ = model.transcribe(audio, language=language, beam_size=beam, vad_filter=True, condition_on_previous_text=False,
                                            initial_prompt=os.environ.get("SKYCLAUDE_WHISPER_PROMPT") or None,
                                            # One try, and no more words than fit into the time: unsure of "mute it", it says it 20 times.
                                            **({"temperature": 0.0, "max_new_tokens": 12 + len(audio) * 8 // 16000} if seconds < 30 else {}))

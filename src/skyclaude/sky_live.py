@@ -880,7 +880,7 @@ class LiveBrain(SkyBrain):
             self.unseen_done, self.state = False, "work"
             return
         unseen, self.unseen_proof = self.unseen_proof, False
-        if unseen and summary is not None and count == 1 and not acted and not skipped:
+        if unseen and summary is not None and count == 1 and not acted and not skipped and not NOT_FOR_ME.match(summary):
             self.feedback.append("You wrote done, but you did nothing for this new request. Do its steps now. "
                                  "Only if the last picture itself shows the result, write done again")
             self.state = "work"
@@ -1352,10 +1352,14 @@ class LiveBrain(SkyBrain):
             await w.hold.wait()  # you are still talking
             if w.withdrawn:
                 return "the user went on talking"
+        if cmd.verb == "done":
+            return ""  # never skip done on user interrupt, or the brain loops forever
         if self.interrupted.is_set():
             return "the user took over"
         if self._skip:
             return self._skip
+        if cmd.verb == "window" and not cmd.args.get("app") and any(c.startswith("window focus ") and "(error:" in c for c in self.confirmed[-2:]):
+            return "previous window focus failed; refusing to act on the wrong active window"
         if cmd.verb not in MUTATING or self.cfg.dry_run or cmd.verb in {"open", "window"}:
             return ""
         waited = 0.0

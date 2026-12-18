@@ -127,15 +127,24 @@ class AppIndex:
 
 
 def window_of(app: App | None, text: str, windows: list[dict]) -> dict | None:
-    """The topmost open window of this app."""
+    """The topmost open window of this app or matching this window title."""
     ids = {Path(app.path).stem.lower(), *app.exact} if app else set()
+    raw = text.strip().lower()
     name = " ".join(words(text))
     for w in windows:
-        if text.strip().lower() == w["app"].lower():  # Claude sees this name in its list of windows
+        if raw == w["app"].lower():  # Claude sees this name in its list of windows
             return w
         own = {w["app"].lower(), w["cls"].lower(), w["app"].lower().rsplit(".", 1)[-1]}
         if own & ids or (name and name in own):
             return w
+    # Fall back to matching the window title (e.g. a specific browser tab like "YouTube" or "only boat show").
+    if raw:
+        title_hits = [w for w in windows if raw in w.get("title", "").lower()]
+        if not title_hits and name:
+            parts = name.split()
+            title_hits = [w for w in windows if all(p in w.get("title", "").lower() for p in parts)]
+        if title_hits:
+            return next((w for w in title_hits if not w.get("minimized")), title_hits[0])
     return None
 
 

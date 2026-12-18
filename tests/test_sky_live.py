@@ -452,3 +452,35 @@ def test_claude_hears_once_that_its_lines_do_not_fit_a_new_window():
     assert "'Round 6' fits none of your expect lines" in first and "fits none" not in second
     brain.executor.reactor.answer, brain.executor.reactor.decided_at = ("unsure", ""), time.monotonic() + 0.02  # text on the screen, not a window
     assert "fits none" not in asyncio.run(brain._news(frame, ""))
+
+
+def test_window_of_matches_title_and_prefers_visible():
+    from skyclaude.linux.apps import window_of
+
+    wins = [
+        {"id": "1", "app": "com.t3tools.T3Code", "cls": "t3code", "title": "Lighthouse Model", "minimized": False},
+        {"id": "2", "app": "google-chrome", "cls": "google-chrome", "title": "YouTube - Minimized", "minimized": True},
+        {"id": "3", "app": "google-chrome", "cls": "google-chrome", "title": "(6) Boat Show - YouTube - Google Chrome", "minimized": False},
+    ]
+    assert window_of(None, "YouTube", wins)["id"] == "3"
+    assert window_of(None, "Boat Show", wins)["id"] == "3"
+    assert window_of(None, "not-a-window", wins) is None
+
+
+def test_done_not_skipped_on_interrupt_and_window_minimize_guards_failed_focus():
+    from skyclaude.commands import Command
+
+    brain = make([])
+    frame = brain.ring.newest()
+    brain.interrupted.set()
+    assert asyncio.run(brain._may_run(Command("done", {"summary": "user took over"}, 'done "user took over"'), frame, first=True)) == ""
+    brain.interrupted.clear()
+    brain.confirmed.append('window focus "YouTube" (error: no open window)')
+    assert "focus failed" in asyncio.run(brain._may_run(Command("window", {"action": "minimize", "app": ""}, "window minimize"), frame, first=False))
+
+
+def test_done_not_for_me_not_forced_to_retry_after_unseen_proof():
+    brain = make(['done "not for me"'])
+    brain.unseen_proof = True
+    assert asyncio.run(run_job(brain, Words("Festival"))) == ("done", "not for me")
+    assert len(brain.talk.asked) == 1
