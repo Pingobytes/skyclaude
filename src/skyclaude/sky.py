@@ -898,11 +898,16 @@ class SkyExecutor(Executor):
 
         threading.Thread(target=load, name="skyclaude-quick", daemon=True).start()
 
+    windows = None  # kwin.WindowWatch while lines of `expect` wait
+
     def forget_lines(self) -> None:
         """The task is over."""
         if self.reactor is not None and self.reactor.lines:
             self.reactor.clear()
             self.video.eyes.tell_news(None)
+        if self.windows is not None:
+            windows, self.windows = self.windows, None
+            threading.Thread(target=windows.stop, daemon=True).start()
 
     async def _expect(self, cmd: Command, frame) -> None:
         """Claude thinks once, before. From then on this computer recognises the situation and reacts."""
@@ -935,6 +940,11 @@ class SkyExecutor(Executor):
         self.reactor.add(Line(cmd.args["when"], cmd.args["press"]))
         if new:
             eyes.tell_news(lambda n: self.reactor.see(News([(t, tuple(b)) for t, b in n["lines"]], [(t, tuple(b)) for t, b in n["labels"]], tuple(n["box"]), n["t"])))
+            if self.windows is None and self.names is not None:
+                try:
+                    self.windows = await asyncio.to_thread(kwin.WindowWatch(self.reactor.window).start)
+                except Exception:
+                    self.windows = None  # the text reader still sees it, a little later
 
     on_decision = staticmethod(lambda what: None)
 

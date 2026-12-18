@@ -18,6 +18,8 @@ from .quick import Line
 ROLES = {"button", "link", "list item", "radio button", "toggle button", "check box", "menu item", "page tab", "icon", "switch", "table cell"}
 SAME_S = 1.5  # the same thing with the same buttons: only once in this time
 GHOST_S = 0.6
+WINDOW_TRIES = 8  # times 10 ms
+WINDOW_MOST = 25  # more names than this: a whole program, not a message
 
 
 @dataclass
@@ -25,8 +27,9 @@ class News:
     """What is new, in pixels of the video. lines, labels: [(text, (x, y, w, h)), ...]"""
     lines: list
     labels: list
-    box: tuple
+    box: tuple | None  # None: a whole window that just got the keyboard
     t: float
+    window: dict | None = None  # from kwin.WindowWatch: read its names, there is no picture yet
 
 
 @dataclass
@@ -70,6 +73,11 @@ class Reactor:
         self._new = news
         self._wake.set()
 
+    def window(self, info: dict) -> None:
+        """A window got the keyboard: its names come long before a picture of it is read (kwin.WindowWatch)."""
+        if self.lines and not self.stopped() and info.get("pid") not in self.own:
+            self.see(News([], [], None, info["t"], info))
+
     def _run(self) -> None:
         while self.lines:
             self._wake.wait(1.0)
@@ -84,6 +92,8 @@ class Reactor:
 
     def things(self, news: News) -> tuple[str, str, list[tuple[str, float, float]], str]:
         """(title, text, [(button, x, y on the desktop)], id of the window if the program itself named them)"""
+        if news.window is not None:
+            return self._window_things(news.window)
         x, y, w, h = news.box
         (x1, y1), (x2, y2) = self.place(x, y), self.place(x + w, y + h)
         inside = lambda i: x1 - 8 <= i.x + i.w / 2 <= x2 + 8 and y1 - 8 <= i.y + i.h / 2 <= y2 + 8  # noqa: E731
@@ -106,7 +116,24 @@ class Reactor:
         text = " ".join(t for t, b in rows if not any(same_name(t, name) or b[1] <= at[1] + at[3] / 2 <= b[1] + b[3] for name, at in labels))
         return title, text, [(t, *self.place(bx + bw / 2, by + bh / 2)) for t, (bx, by, bw, bh) in labels], ""
 
+    def _window_things(self, info: dict) -> tuple[str, str, list[tuple[str, float, float]], str]:
+        """A small window or a dialog with named buttons; anything else waits for the text reader."""
+        for _ in range(WINDOW_TRIES):
+            seen = self.names.look() if self.names is not None else None
+            if seen is not None and seen.window == info["id"] and seen.items:
+                break
+            time.sleep(0.01)  # the program names its buttons a moment after the window shows
+        else:
+            return "", "", [], ""
+        items = [i for i in seen.items if i.role in ROLES and i.name.strip()]
+        if not items or len(seen.items) > WINDOW_MOST and not (seen.dialogs or info.get("dialog")):
+            return "", "", [], ""
+        title = seen.place.split(" ", 1)[-1]
+        return title, " ".join(t.text for t in seen.texts), [(i.name, i.x + i.w / 2, i.y + i.h / 2) for i in items], seen.window
+
     def handle(self, news: News) -> None:
+        if news.t < self.last["t"]:  # the picture is older than the last click: that can be gone
+            return
         title, text, buttons, window = self.things(news)
         buttons = list({b[0].lower(): b for b in reversed(buttons)}.values())[::-1]
         key, now = (text[:80], tuple(b[0] for b in buttons)), time.monotonic()

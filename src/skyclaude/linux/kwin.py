@@ -257,3 +257,68 @@ def window_action(window_id: str, action: str) -> bool:
         body = "w.minimized = false; workspace.activeWindow = w;" + body
     return bool(evaluate(f"(() => {{ const w = workspace.stackingOrder.find(w => String(w.internalId) === "
                          f"{json.dumps(window_id)}); if (!w) return false; {body} return true; }})()"))
+
+
+class WindowWatch:
+    """Calls on_active(window) the moment a window gets the keyboard. A script stays in KWin and calls back to a D-Bus
+    connection of its own, so nothing has to ask KWin again and again."""
+
+    def __init__(self, on_active) -> None:
+        self.on_active, self.conn, self.name, self._stop = on_active, None, f"skyclaude-watch-{uuid.uuid4().hex}", threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> "WindowWatch":
+        from jeepney.io.blocking import open_dbus_connection
+
+        self.conn = open_dbus_connection(bus="SESSION")
+        js = ("workspace.windowActivated.connect(function (w) { if (!w) return; "
+              f'callDBus("{self.conn.unique_name}", "/skyclaude", "org.skyclaude.Bridge", "Active", JSON.stringify('
+              "{id: String(w.internalId), pid: w.pid, title: String(w.caption), dialog: !!(w.dialog || w.modal || w.transient), "
+              "client: [w.clientGeometry.x, w.clientGeometry.y, w.clientGeometry.width, w.clientGeometry.height]})); });\n")
+        fd, path = tempfile.mkstemp(suffix=".js", dir=os.environ.get("XDG_RUNTIME_DIR"))
+        with os.fdopen(fd, "w") as fh:
+            fh.write(js)
+        try:
+            sid = _call(self.conn, "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (path, self.name))[0]
+            if sid < 0:
+                raise KWinError("KWin refused the script")
+            _call(self.conn, f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
+        finally:
+            os.unlink(path)
+        self._thread = threading.Thread(target=self._run, name="skyclaude-windows", daemon=True)
+        self._thread.start()
+        return self
+
+    def _run(self) -> None:
+        from jeepney import HeaderFields, MessageType, new_method_return
+
+        while not self._stop.is_set():
+            try:
+                msg = self.conn.receive(timeout=0.5)
+            except TimeoutError:
+                continue
+            except Exception:
+                return
+            if msg.header.message_type is not MessageType.method_call:
+                continue
+            try:
+                self.conn.send(new_method_return(msg))
+            except Exception:
+                return
+            if msg.body and msg.header.fields.get(HeaderFields.member) == "Active":
+                try:
+                    self.on_active(json.loads(msg.body[0]) | {"t": time.monotonic()})
+                except Exception:
+                    pass
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(1.0)  # it reads the line: then nobody else may
+        if self.conn is not None:
+            try:
+                _call(self.conn, "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", (self.name,))
+            except Exception:
+                pass
+            self.conn.close()
+            self.conn = None
