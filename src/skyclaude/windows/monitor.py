@@ -42,6 +42,20 @@ class RAWINPUT(C.Structure):
     _fields_ = [("head", RAWINPUTHEADER), ("data", _D)]
 
 
+def held_key(raw: RAWINPUT) -> tuple[str, bool] | None:
+    """Quick write: (name, down) of a real key. Right Ctrl and Right Alt come with the E0 flag."""
+    if raw.head.type != 1:
+        return None
+    k = raw.data.key
+    if k.extra == desk.TAG or k.vk in (0xFF, 0xE8):
+        return None
+    right = bool(k.flags & 2)
+    name = "rightctrl" if k.vk in (0x11, 0xA3) and (right or k.vk == 0xA3) else "rightalt" if k.vk in (0x12, 0xA5) and (right or k.vk == 0xA5) else "other"
+    if name == "other" and k.vk in (0x11, 0xA2) and k.code == 0x1D and not right:
+        name = "ignore"  # AltGr sends a left Ctrl, too, and repeats it while you hold the key
+    return name, not k.flags & 1
+
+
 def events(raw: RAWINPUT, jitter: Jitter, now: float, held: set, at: list) -> list[tuple[str, int | None]]:
     """(kind, virtual key) for UserInputMonitor. Our own events give nothing."""
     out: list[tuple[str, int | None]] = []
@@ -97,6 +111,11 @@ def run(monitor, esc_keycode: int) -> None:
             if msg.message == WM_INPUT:
                 size = W.UINT(C.sizeof(raw))
                 if u.GetRawInputData(msg.lParam, 0x10000003, C.byref(raw), C.byref(size), C.sizeof(RAWINPUTHEADER)) != 0xFFFFFFFF:
+                    if (held := held_key(raw)) is not None:
+                        try:
+                            monitor.key(*held)
+                        except Exception:
+                            pass
                     for kind, key in events(raw, jitter, time.monotonic(), monitor.held, at):
                         try:
                             monitor.handle(kind, esc_keycode if key == VK_ESCAPE else -1 if kind == "key_down" else None, False)

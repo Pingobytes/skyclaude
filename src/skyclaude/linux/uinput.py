@@ -200,6 +200,33 @@ class UInputBackend:
             mime, data = saved
             _clipboard("wl-copy", "--type", mime, data=data)
 
+    def paste_text(self, text: str) -> None:
+        """Quick write: the whole text in one Ctrl+V, so that a new line never presses Enter."""
+        self._refuse_when_locked()
+        self._paste(text)
+
+    def selected_text(self) -> str:
+        """Ctrl+C with a mark on the clipboard: if the mark stays, nothing is selected. The old clipboard comes back."""
+        self._refuse_when_locked()
+        saved, mark = _read_clipboard(), "\u2063skyclaude-mark\u2063"
+        _clipboard("wl-copy", data=mark.encode())
+        time.sleep(0.05)
+        self._key("control", True)
+        self._tap("c")
+        self._key("control", False)
+        text = ""
+        for _ in range(10):
+            time.sleep(0.03)
+            got = (_clipboard("wl-paste", "--no-newline", "--type", "text/plain", read=True) or b"").decode(errors="replace")
+            if got and got != mark:
+                text = got
+                break
+        if saved is None:
+            _clipboard("wl-copy", "--clear")
+        else:
+            _clipboard("wl-copy", "--type", saved[0], data=saved[1])
+        return text
+
     def press_now(self, button: str = "left") -> float:
         """Click where the pointer is, with no pauses before it. Time of the press."""
         self._refuse_when_locked()

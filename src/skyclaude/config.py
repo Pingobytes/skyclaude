@@ -100,6 +100,10 @@ class Config:
     # voice
     stt: str = "whisper:mobiuslabsgmbh/faster-whisper-large-v3-turbo"  # on this computer
     partial_every_s: float = 1.0
+    # Quick write: hold a key alone, talk, let go. "" switches a key off.
+    quick_write_key: str = "rightctrl"  # your words go into the text field
+    quick_ask_key: str = "rightalt"  # Claude rewrites the selected text as you say, or writes new text
+    quick_model: str = "claude-code:sonnet"  # measured: warm, it answers faster than haiku (about 1 s for a rewrite)
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-4-live"

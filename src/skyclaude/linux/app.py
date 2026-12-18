@@ -24,6 +24,8 @@ SAY = "Just say what you want, or type it here."
 CONFIG = Path.home() / ".config/skyclaude"
 MIC_OFF = CONFIG / "microphone-off"  # exists if you switched the microphone off
 PLACE = CONFIG / "button-place"  # where you dragged the button
+AUTO_UPDATE = CONFIG / "auto-update"  # exists if SkyClaude updates by itself (update.py)
+CHECK_EVERY_MS = 6 * 3600 * 1000
 GRAY, RED, BLUE = "#7d8590", "#e5383b", "#1f6feb"
 SIZE = 60
 PLATFORM = os.environ.get("QT_QPA_PLATFORM")
@@ -346,10 +348,30 @@ class App(QtWidgets.QWidget):
             line.addWidget(b)
         line.addStretch(1)
         line.addWidget(self.more)
+        line = QtWidgets.QHBoxLayout()
+        rows.addLayout(line)
+        self.auto = QtWidgets.QCheckBox("Update automatically", checked=AUTO_UPDATE.exists())
+        self.auto.setToolTip("When there is a new version on GitHub and SkyClaude has nothing to do, it updates and starts again.")
+        self.auto.toggled.connect(self.auto_update)
+        self.check = self.button("Check for updates", "system-software-update", self.check_updates)
+        self.news = QtWidgets.QLabel(wordWrap=True)
+        self.news.setEnabled(False)
+        line.addWidget(self.auto)
+        line.addWidget(self.check)
+        line.addWidget(self.news, 1)
+        self.update_state = None  # the last answer of "skyclaude update --check"
+        self.updater = None
+        self.updating = False
+        self.checks = QtCore.QTimer(self, interval=CHECK_EVERY_MS)
+        self.checks.timeout.connect(lambda: self.check_updates(quiet=True))
+        self.checks.start()
+        QtCore.QTimer.singleShot(30000, lambda: self.check_updates(quiet=True))
+        self.idle = QtCore.QTimer(self, interval=20000)  # an automatic update waits until SkyClaude has nothing to do
+        self.idle.timeout.connect(self.update_when_idle)
         self.log = QtWidgets.QPlainTextEdit(readOnly=True, maximumBlockCount=500, visible=False)
         self.log.setMinimumHeight(220)
         rows.addWidget(self.log, 1)
-        hint = QtWidgets.QLabel("Press Esc two times to stop everything. If you close this window, SkyClaude stays on: right-click the round button to quit.")
+        hint = QtWidgets.QLabel("Press Esc two times to stop everything. Hold Right Ctrl and talk to write; hold Right Alt and talk to let Claude rewrite. If you close this window, SkyClaude stays on: right-click the round button to quit.", wordWrap=True)
         hint.setEnabled(False)
         rows.addWidget(hint)
         self.child = QtCore.QProcess(self)
@@ -379,6 +401,7 @@ class App(QtWidgets.QWidget):
         menu.addAction("Open the window", self.open_window)
         if self.busy:
             menu.addAction("Stop this task", lambda: self.say("stop"))
+        menu.addAction("Check for updates", self.check_updates)
         menu.addAction("Quit SkyClaude", self.quit)
         menu.exec(at)
 
@@ -401,15 +424,123 @@ class App(QtWidgets.QWidget):
         self.closing = True
         for w in (self, self.orb, self.bubble, self.marks, self.pointer):
             w.hide()
-        if self.child.state() != QtCore.QProcess.ProcessState.NotRunning:
-            if WINDOWS:
-                self.say("quit")
-            else:
-                os.kill(self.child.processId(), signal.SIGINT)
-            if not self.child.waitForFinished(4000):
-                self.child.kill()
-                self.child.waitForFinished(1000)
+        self.stop_child()
+        self.closing = True
         QtWidgets.QApplication.quit()
+
+    # ----------------------------------------------------------------- updates
+    def updater_command(self, *args):
+        python = Path(self.command[0]).with_name("python.exe" if WINDOWS else "python")
+        return str(python), ["-m", "skyclaude.update", "--json", *args]
+
+    def run_updater(self, args, done):
+        if self.updater is not None:
+            return
+        self.updater = QtCore.QProcess(self)
+        program, argv = self.updater_command(*args)
+
+        def finished(*_):
+            out = bytes(self.updater.readAllStandardOutput()).decode(errors="replace").strip().splitlines()
+            self.updater = None
+            try:
+                done(json.loads(out[-1]) if out else {"error": "The update program gave no answer."})
+            except ValueError:
+                done({"error": out[-1][:200]})
+        self.updater.finished.connect(finished)
+        self.updater.errorOccurred.connect(lambda e: e == QtCore.QProcess.ProcessError.FailedToStart and finished())
+        self.updater.start(program, argv)
+
+    def auto_update(self, on):
+        try:
+            CONFIG.mkdir(parents=True, exist_ok=True)
+            AUTO_UPDATE.touch() if on else AUTO_UPDATE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.news.setText("SkyClaude updates by itself when it has nothing to do." if on else "Updates only when you click.")
+        if on:
+            self.check_updates(quiet=True)
+
+    def check_updates(self, quiet=False):
+        if self.updating:
+            return
+        state = self.update_state
+        if not quiet and state and state.get("behind") and not state.get("error"):
+            return self.update_now()  # the button says "Update now"
+        if not quiet:
+            self.check.setEnabled(False)
+            self.news.setText("Looking on GitHub…")
+        self.run_updater(["--check"], lambda st: self.checked(st, quiet))
+
+    def checked(self, state, quiet):
+        self.update_state = state
+        self.check.setEnabled(True)
+        if state.get("error"):
+            self.check.setText("Check for updates")
+            if not quiet:
+                self.news.setText(state["error"])
+            return
+        n = state.get("behind", 0)
+        if not n:
+            self.check.setText("Check for updates")
+            self.news.setText(f"Up to date ({state.get('version', '')}).")
+            return
+        self.check.setText("Update now")
+        first = (state.get("news") or [""])[0]
+        self.news.setText(f"{n} new change{'s' if n > 1 else ''}: {first}")
+        self.news.setToolTip("\n".join(state.get("news") or []))
+        if self.auto.isChecked():
+            self.idle.start()
+            self.update_when_idle()
+        elif quiet:
+            self.bubble.say(f"A new SkyClaude is ready. Open the window and click Update now.", 6)
+
+    def update_when_idle(self):
+        if self.busy or self.hearing or self.updating:
+            return  # later
+        self.idle.stop()
+        self.update_now()
+
+    def update_now(self):
+        self.updating = True
+        self.check.setEnabled(False)
+        self.news.setText("Updating… SkyClaude starts again in a moment.")
+        self.bubble.say("SkyClaude updates and starts again…", 6)
+        self.stop_child()
+        self.run_updater([], self.updated)
+
+    def updated(self, state):
+        self.updating = False
+        self.check.setEnabled(True)
+        if state.get("error") or not state.get("updated"):
+            self.news.setText(state.get("error") or "Nothing to update.")
+            self.check.setText("Check for updates")
+            self.update_state = None
+            return self.start()
+        self.restart()
+
+    def restart(self):
+        """Start the new version of this window, then end this one."""
+        env = QtCore.QProcessEnvironment.systemEnvironment()
+        env.insert("SKYCLAUDE_RESTART", "1")
+        again = QtCore.QProcess()
+        again.setProcessEnvironment(env)
+        again.setProgram(sys.executable)
+        again.setArguments(["-I", str(Path(__file__).resolve()), *sys.argv[1:]])
+        again.startDetached()
+        self.quit()
+
+    def stop_child(self):
+        if self.child.state() == QtCore.QProcess.ProcessState.NotRunning:
+            return
+        was, self.closing = self.closing, True  # no "SkyClaude is off" message
+        if WINDOWS:
+            self.say("quit")
+        else:
+            os.kill(self.child.processId(), signal.SIGINT)
+        if not self.child.waitForFinished(4000):
+            self.child.kill()
+            self.child.waitForFinished(1000)
+        self.closing = was
 
     # ------------------------------------------------------------------ window
     def button(self, text, icon, action):
@@ -572,9 +703,15 @@ def only_one():
 
     global lock  # held until this process ends
     lock = open(LOCK, "a+")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:  # a second click on the icon: show the window that is open
+    for _ in range(60 if os.environ.pop("SKYCLAUDE_RESTART", "") else 1):  # after an update: the old window still ends
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            import time
+
+            time.sleep(0.1)
+    else:  # a second click on the icon: show the window that is open
         lock.seek(0)
         os.kill(int(lock.read().strip()), signal.SIGUSR1)
         return False
@@ -592,9 +729,14 @@ def only_one_on_windows():
     global server
     name = f"skyclaude-app-{os.environ.get('USERNAME', '')}"
     ctypes.windll.user32.AllowSetForegroundWindow(-1)  # the click on the icon lets only us come to the front: pass it on
-    other = QtNetwork.QLocalSocket()
-    other.connectToServer(name)
-    if other.waitForConnected(500):
+    for _ in range(60 if os.environ.pop("SKYCLAUDE_RESTART", "") else 1):  # after an update: the old window still ends
+        other = QtNetwork.QLocalSocket()
+        other.connectToServer(name)
+        if not other.waitForConnected(500):
+            break
+        other.abort()
+        QtCore.QThread.msleep(100)
+    else:
         return False
     server = QtNetwork.QLocalServer()
     server.setSocketOptions(QtNetwork.QLocalServer.SocketOption.UserAccessOption)

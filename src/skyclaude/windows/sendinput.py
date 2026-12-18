@@ -144,6 +144,40 @@ class SendInputBackend:
         else:
             self._type_keys(text)
 
+    def paste_text(self, text: str) -> None:
+        """Quick write: the whole text in one Ctrl+V, so that a new line never presses Enter."""
+        self._refuse()
+        if not paste(text, lambda: self._combo("control", "v")):
+            self._type_keys(text)
+
+    def selected_text(self) -> str:
+        """Ctrl+C, read the text, put the old clipboard back. "" if nothing is selected."""
+        from .clipboard import _Open, _read, _write
+
+        self._refuse()
+        settled()
+        try:
+            with _Open():
+                old = _read()
+        except OSError:
+            return ""
+        mine = desk.user.GetClipboardSequenceNumber()
+        self._combo("control", "c")
+        text = ""
+        for _ in range(10):
+            time.sleep(0.03)
+            if desk.user.GetClipboardSequenceNumber() != mine:
+                time.sleep(0.02)
+                try:
+                    with _Open():
+                        got = dict(_read())
+                        _write(old)
+                except OSError:
+                    break
+                text = got.get(13, b"").decode("utf-16-le", errors="replace").split("\0")[0]
+                break
+        return text
+
     def _combo(self, held: str, key: str) -> None:
         self._key(held, True)
         time.sleep(0.01)

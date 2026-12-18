@@ -77,6 +77,19 @@ The round button in the corner:
 - **Right-click** it to open the window (type requests, see details), stop a task or quit.
 - Press **Esc twice** to stop everything at once.
 
+### Quick write: hold a key and talk
+
+This works in almost any text field, also when the microphone is off.
+
+- **Hold Right Ctrl** alone and talk. When you let go, your words are in the text field, about 0.3 s later. The speech recognition runs on your computer, so nothing goes to Claude. "Um" and "uh" are left out.
+- **Hold Right Alt** alone and talk to let Claude write. If text is selected, Claude changes it as you say: "make it shorter", "friendlier", "translate to German". If nothing is selected, Claude writes new text from your words and the screen: "answer that I come on Friday". This takes about 1 s more.
+
+A key counts only if you press no other key while you hold it, so Right Ctrl+C still copies. The text is pasted in one step, so a new line in it never presses Enter and never sends a chat message too early. In a terminal, the text only goes to the clipboard. To use other keys, set `quick_write_key` and `quick_ask_key` in the config (`""` switches a key off).
+
+### Updates
+
+Open the window. **Check for updates** looks on GitHub and then becomes **Update now**. With **Update automatically** ticked, SkyClaude checks every 6 hours, updates when it has nothing to do, and starts again. If you changed files in your copy, it does not update and tells you why. From a terminal: `skyclaude update` (or `--check`, `--auto on`).
+
 ## What it understands
 
 - **Simple steps at once.** "Open the calculator", "open YouTube", "search up cats on YouTube", "put it on the left half" and "scroll down" run on this computer, in milliseconds, also while Claude works on something else.
@@ -154,6 +167,7 @@ skyclaude --wake-word     react only to sentences that start with "Claude"
 skyclaude --text "..."    one request, then exit
 skyclaude --dry-run       plan only, no mouse or keyboard
 skyclaude --forget        delete the remembered requests
+skyclaude update          get the newest version (--check: only look)
 skyclaude hand install    the optional model for fast clicks (Linux, NVIDIA)
 skyclaude quick install   the optional model for fast reactions (Linux)
 skyclaude doctor          check what is missing

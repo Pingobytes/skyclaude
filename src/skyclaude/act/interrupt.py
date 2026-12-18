@@ -38,6 +38,7 @@ class UserInputMonitor:
         self._ready = threading.Event()
         self._stop = threading.Event()
         self.paused = False  # a confirmation dialog is open: only Esc twice counts
+        self.on_key: Callable[[str, bool], None] | None = None  # quick write: ("rightctrl" | "rightalt" | "other", down)
 
     # Exposed for tests: feed a synthetic event description.
     def handle(self, kind: str, keycode: int | None, tagged: bool, now: float | None = None) -> None:
@@ -56,6 +57,11 @@ class UserInputMonitor:
         self.user_events += 1
         if self.on_user_input:
             self.on_user_input(kind)
+
+    def key(self, name: str, down: bool) -> None:
+        """A real key went down or up. Only the two quick write keys get a name; the rest is "other"."""
+        if self.on_key is not None:
+            self.on_key(name, down)
 
     def idle_for(self) -> float:
         if self.last_user_input is None:

@@ -1613,6 +1613,9 @@ class Listener:
 
         async for pcm, rate in chunks:
             vad = vad or EnergyVAD(rate=rate)
+            if (quick := getattr(self.s, "quick", None)) is not None and quick.heard(pcm, rate):
+                vad.drop()  # you hold a quick write key: these words are text, not a request
+                continue
             voiced = None
             if self.detector is not None and rate == 16000:
                 try:
@@ -1804,6 +1807,29 @@ async def typed(session: Session, loop, voice: Callable | None = None) -> None:
         follow.cancel()
 
 
+def start_quick_write(session, cfg, ears: list) -> None:
+    """Hold Right Ctrl or Right Alt alone and talk (quickwrite.py)."""
+    monitor = getattr(session, "monitor", None)
+    if monitor is None or monitor.error or not (cfg.quick_write_key or cfg.quick_ask_key):
+        return
+    from .quickwrite import QuickWrite
+
+    async def stt():
+        from .audio import make_stt
+
+        os.environ.setdefault("SKYCLAUDE_WHISPER_PROMPT", VOICE_PROMPT)
+        ears[0] = ears[0] or make_stt(cfg.stt, cfg)
+        if hasattr(ears[0], "start"):
+            await ears[0].start()
+        return ears[0]
+
+    session.quick = QuickWrite(session, stt, cfg)
+    loop = asyncio.get_running_loop()
+    monitor.on_key = lambda name, down: loop.call_soon_threadsafe(session.quick.key, name, down)
+    keys = " and ".join(f"{k} ({w})" for k, w in session.quick.keys.items())
+    session.out(f"quick write: hold {keys} alone and talk")
+
+
 async def run(args) -> int:
     cfg = load_config(args.config)
     if args.model:
@@ -1898,6 +1924,7 @@ async def run(args) -> int:
             early = asyncio.create_task(open_ears())
             early.add_done_callback(lambda t: t.cancelled() or t.exception())
         await session.start()
+        start_quick_write(session, cfg, ears)
         if args.voice or args.voice_file:
             stt, source = await open_ears()
             session.out(hint)
@@ -1971,6 +1998,10 @@ def main(argv: list[str] | None = None) -> int:
         from .linux.hand import main as hand
 
         return hand(argv[1:])
+    if argv[:1] == ["update"]:
+        from .update import main as update
+
+        return update(argv[1:])
     if argv[:1] == ["app"]:
         return part("launcher").main(argv[1:])
     try:

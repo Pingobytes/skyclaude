@@ -13,6 +13,7 @@ from .uinput import DEVICE_PREFIX
 RESCAN_S = 2.0
 MOVE_UNITS = 6  # ignore sensor jitter smaller than this ...
 MOVE_WINDOW_S = 0.3  # ... within this time
+KEY_NAMES = {97: "rightctrl", 100: "rightalt"}  # evdev KEY_RIGHTCTRL, KEY_RIGHTALT
 
 
 def user_devices(known: dict | None = None) -> dict:
@@ -93,6 +94,8 @@ def run(monitor, esc_keycode: int) -> None:
                 continue
             for ev in events:
                 kind, code = None, None
+                if ev.type == e.EV_KEY and ev.code < e.BTN_MISC and ev.value in (0, 1):
+                    monitor.key(KEY_NAMES.get(ev.code, "other"), bool(ev.value))
                 if ev.type == e.EV_KEY and ev.code >= e.BTN_MISC:
                     (monitor.held.add if ev.value else monitor.held.discard)((path, ev.code))
                 if ev.type == e.EV_KEY and ev.value == 1:
