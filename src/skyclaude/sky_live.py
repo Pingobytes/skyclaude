@@ -509,7 +509,7 @@ class LiveBrain(SkyBrain):
             self.wake.clear()
             if self.inbox or self.state == "work":
                 return
-            if self.state == "watch" and self._preempted:
+            if self.state == "watch" and (self._preempted or self._window_t > self.looked_at):  # a new window: no pause for films
                 self._preempted = False
                 await self._quick_first()
                 return
@@ -552,7 +552,15 @@ class LiveBrain(SkyBrain):
         """The small model on this computer may know the new window: let it answer first, else Claude would press too."""
         reactor = getattr(self.executor, "reactor", None)
         end = self._window_t + QUICK_FIRST_S
-        while reactor is not None and reactor.lines and reactor.decided_at < self._window_t and time.monotonic() < end:
+        shown = self.clock.from_mono(self._window_t)
+
+        def waiting() -> bool:
+            if reactor is not None and reactor.lines and reactor.decided_at < self._window_t:
+                return True
+            newest = self.ring.newest()
+            return newest is None or newest.t < shown  # Claude must see the new window
+
+        while waiting() and time.monotonic() < end:
             await asyncio.sleep(0.01)
 
     DOUBT_S = (3.0, 10.0, 30.0)  # the last action should bring something, and nothing comes: look again after this time

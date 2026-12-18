@@ -429,9 +429,14 @@ def test_the_small_model_answers_a_new_window_before_claude_looks_again():
         async def decide():
             await asyncio.sleep(0.05)
             reactor.decided_at = time.monotonic()
+            brain.ring.push(Frame(jpeg=jpeg(), width=320, height=200, t=brain.clock.now(), changed=True))  # a picture of the window
         began = time.monotonic()
         await asyncio.gather(brain._quick_first(), decide())
         return time.monotonic() - began
 
     took = asyncio.run(go())
     assert 0.04 < took < 0.2
+    brain._window_t = time.monotonic()  # the small model answered, but no picture shows the window yet: wait for one, not for ever
+    began = time.monotonic()
+    asyncio.run(brain._quick_first())
+    assert 0.25 < time.monotonic() - began < 0.5
