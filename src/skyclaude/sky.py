@@ -942,11 +942,12 @@ class SkyExecutor(Executor):
             eyes.tell_news(lambda n: self.reactor.see(News([(t, tuple(b)) for t, b in n["lines"]], [(t, tuple(b)) for t, b in n["labels"]], tuple(n["box"]), n["t"])))
             if self.windows is None and self.names is not None:
                 try:
-                    self.windows = await asyncio.to_thread(kwin.WindowWatch(self.reactor.window).start)
+                    self.windows = await asyncio.to_thread(kwin.WindowWatch(lambda info: (self.reactor.window(info), self.on_window(info))).start)
                 except Exception:
                     self.windows = None  # the text reader still sees it, a little later
 
     on_decision = staticmethod(lambda what: None)
+    on_window = staticmethod(lambda info: None)  # sky_live: a look at an older picture can stop
 
     async def _keep(self, cmd: Command, frame) -> None:
         """Claude says what, a small model on this computer finds it in the video and clicks."""

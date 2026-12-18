@@ -38,7 +38,7 @@ from .safety.gate import Verdict
 from . import everyday, proof
 from .safety.known import Known, fingerprint
 from .safety.plain import CHOICES, DELICATE, HARMLESS, QUIET_ROLES, SYSTEM_WINDOWS, named, plain, under
-from .sky import NOT_FOR_ME, QUIET_S, Session, SkyBrain, notify, settle, tell, window_list
+from .sky import NOT_FOR_ME, OWN, QUIET_S, Session, SkyBrain, notify, settle, tell, window_list
 from .types import Frame
 
 LIVE_PROMPT = """
@@ -82,6 +82,7 @@ STRIP = 3  # pictures in the film strip
 WATCH_LIMIT_S = 30 * 60
 STALE = 14.0  # mean color difference around the target that makes a click stale
 HANDS_OFF_S = 0.6
+QUICK_FIRST_S = 0.3  # the small model answers a new window in about 0.1 s
 AHEAD_WAIT_S = 1.0  # Claude's first command comes after about 1 s
 AHEAD_MOST = 6  # a dialog has few buttons; a page with more is not asked about ahead
 
@@ -508,6 +509,10 @@ class LiveBrain(SkyBrain):
             self.wake.clear()
             if self.inbox or self.state == "work":
                 return
+            if self.state == "watch" and self._preempted:
+                self._preempted = False
+                await self._quick_first()
+                return
             if self.state == "watch":
                 if time.monotonic() - self.began > WATCH_LIMIT_S:
                     self.print("stopped watching after 30 minutes")
@@ -529,6 +534,27 @@ class LiveBrain(SkyBrain):
                 pass
 
     looked_at = 0.0
+    _parsed, _streaming, _preempted, _window_t = 0, False, False, 0.0
+
+    def new_window(self, info: dict) -> None:
+        """A window got the keyboard (kwin.WindowWatch). If Claude still looks at a picture from before it and has written
+        nothing yet, that answer is about the past: stop it and look again at once."""
+        if info.get("pid") in OWN:
+            return
+        self._window_t = info["t"]
+        if (self.state == "watch" and self.before == "watch" and self._streaming and not self._parsed and not self.inbox
+                and info["t"] > self.looked_at and self.talk is not None and getattr(self.talk, "interrupt", None) and self.talk.interrupt()):
+            self._preempted = True
+            self._log("preempt", title=str(info.get("title", ""))[:60])
+            self.print("  a new window: Claude looks again")
+
+    async def _quick_first(self) -> None:
+        """The small model on this computer may know the new window: let it answer first, else Claude would press too."""
+        reactor = getattr(self.executor, "reactor", None)
+        end = self._window_t + QUICK_FIRST_S
+        while reactor is not None and reactor.lines and reactor.decided_at < self._window_t and time.monotonic() < end:
+            await asyncio.sleep(0.01)
+
     DOUBT_S = (3.0, 10.0, 30.0)  # the last action should bring something, and nothing comes: look again after this time
     doubts: list[float] = []
     still_for = 0.0  # the running look came because nothing changed for so long
@@ -765,6 +791,7 @@ class LiveBrain(SkyBrain):
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     continue
                 count += 1
+                self._parsed = count
                 if p.verb == "done" and last is not None and last.verb == "settle":
                     quick.add(id(last))
                     if self.settling is last:
@@ -794,6 +821,7 @@ class LiveBrain(SkyBrain):
                 assessments.append(a)
                 queue.put_nowait((p, ActionTiming(number, count, p.raw, frame.t, self.sent_t, None, now, now), a))
 
+        self._parsed, self._streaming = 0, True
         try:
             async for chunk in talk.say(text, pictures):
                 handle(parser.feed(chunk))
@@ -801,6 +829,7 @@ class LiveBrain(SkyBrain):
             queue.put_nowait(None)
             await job
         finally:
+            self._streaming = False
             rest = [t for t in (job, *assessments) if t is not None]
             for t in rest:
                 t.cancel()
@@ -1387,6 +1416,7 @@ class LiveSession(Session):
         self.executor.user_idle = self.monitor.idle_for
         self.executor.on_rule = lambda *a: loop.call_soon_threadsafe(self.brain.rule_fired, *a)
         self.executor.on_decision = lambda what: loop.call_soon_threadsafe(lambda: self.brain._log("expect", **what))
+        self.executor.on_window = lambda info: loop.call_soon_threadsafe(self.brain.new_window, info)
         if self.eyes is not None:
             self.eyes.on_stop = lambda why: loop.call_soon_threadsafe(self.brain.eyes_stopped, why)
         self.loop = asyncio.create_task(self.brain.live())

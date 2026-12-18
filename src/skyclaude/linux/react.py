@@ -53,6 +53,7 @@ class Reactor:
     last: dict = field(default_factory=lambda: {"id": None, "below": [], "t": float("-inf"), "at": (0.0, 0.0), "checks": 0})
     lines: dict[str, Line] = field(default_factory=dict)
     count: int = 0
+    decided_at: float = float("-inf")  # the quick mind answered (Claude's next look waits for it)
     log: Callable[..., None] = lambda **_: None
 
     def __post_init__(self) -> None:
@@ -144,6 +145,7 @@ class Reactor:
         if not (rules := list(self.lines.values())):  # cleared a moment ago
             return
         got = self.quick.decide(rules, title, text, [b[0] for b in buttons])
+        self.decided_at = time.monotonic()
         self.log(do=got.do, text=text[:120], sure=round(got.sure, 2), ms=round(got.ms), line=got.line.when if got.line else "", title=title[:60], buttons=[b[0][:30] for b in buttons[:8]],
                  named=bool(window), read_ms=round((now - news.t) * 1000))
         if got.do != "press":

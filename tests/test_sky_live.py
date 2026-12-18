@@ -400,3 +400,38 @@ def test_done_does_not_end_waiting_expect_lines_at_once():
 
     assert asyncio.run(run_job(brain, Words("if my mother calls, pick up"), during=during)) == ("done", "really over")
     assert len(brain.talk.asked) == 4
+
+
+def test_a_new_window_stops_a_look_at_an_older_picture():
+    brain, cut = make([]), []
+    brain.talk = SimpleNamespace(interrupt=lambda: cut.append(1) or True)
+
+    def watching(parsed=0, looked_at=1.0, state="watch"):
+        brain.state = brain.before = state
+        brain._streaming, brain._parsed, brain.looked_at, brain._preempted = True, parsed, looked_at, False
+
+    watching()
+    brain.new_window({"t": 2.0, "pid": -1, "title": "Update"})
+    assert cut == [1] and brain._preempted
+    for case in ({"parsed": 1}, {"looked_at": 3.0}, {"state": "work"}):  # Claude wrote something; the look is newer; a task
+        watching(**case)
+        brain.new_window({"t": 2.0, "pid": -1, "title": "Update"})
+        assert cut == [1] and not brain._preempted, case
+
+
+def test_the_small_model_answers_a_new_window_before_claude_looks_again():
+    brain = make([])
+    reactor = SimpleNamespace(lines={"a call": 1}, decided_at=float("-inf"))
+    brain.executor.reactor = reactor
+    brain._window_t = time.monotonic()
+
+    async def go():
+        async def decide():
+            await asyncio.sleep(0.05)
+            reactor.decided_at = time.monotonic()
+        began = time.monotonic()
+        await asyncio.gather(brain._quick_first(), decide())
+        return time.monotonic() - began
+
+    took = asyncio.run(go())
+    assert 0.04 < took < 0.2
