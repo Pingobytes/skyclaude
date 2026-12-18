@@ -93,10 +93,11 @@ def decide(yes: Callable, pick: Callable, lines: list[Line], title: str, text: s
     took = lambda: (time.perf_counter() - t0) * 1000  # noqa: E731
     seen = {"new on the screen": {"title": title, "text": text[:MAX_TEXT], "buttons": buttons}}
     fits = pick(seen, "What happened on the screen?", [*(n.when for n in lines), "something else: none of these situations"])
-    best = []
-    for p, line in sorted(zip(fits, lines), key=lambda x: -x[0])[:2]:
-        best.append((p * yes(seen, f"Is this true: {line.when}?"), line))
-    fit, line = max(best, key=lambda x: x[0])
+    top = sorted(zip(fits, lines), key=lambda x: -x[0])[:2]
+    fit, line = top[0][0] * yes(seen, f"Is this true: {top[0][1].when}?"), top[0][1]
+    if len(top) > 1 and top[1][0] > fit:  # the second line cannot win with a chance that is not above the score of the first
+        if (second := top[1][0] * yes(seen, f"Is this true: {top[1][1].when}?")) > fit:
+            fit, line = second, top[1][1]
     if line.press in {"nothing", "ask"}:
         return Choice(line.press if fit ** 0.5 >= SURE else "unsure", -1, line, fit ** 0.5, took())
     if not buttons or fit ** (1 / 3) < SURE:
@@ -109,8 +110,10 @@ def decide(yes: Callable, pick: Callable, lines: list[Line], title: str, text: s
         chances = pick(seen, f"The assistant must do this: {line.press}. Which button does that?", [buttons[i] for i in able])
         means = max(chances)
         at = able[chances.index(means)]
+    if means < BUTTON or serious(line, buttons[at], title, text):  # it ends here in any case: no question about the button (sure is then the best it could be)
+        return Choice("unsure", at, line, fit ** (1 / 3), took())
     sure = (fit * yes(seen, f'Does pressing "{buttons[at]}" mean: {line.press}?')) ** (1 / 3)
-    if sure < SURE or means < BUTTON or serious(line, buttons[at], title, text):
+    if sure < SURE:
         return Choice("unsure", at, line, sure, took())
     if other := exception(lines, line, f"{title} {text}"):
         return Choice("unsure", at, other, sure, took())

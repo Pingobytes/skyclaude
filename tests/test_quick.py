@@ -48,6 +48,26 @@ def test_decide():
     assert decide(*answers(), ALARM, "", "no buttons here", []).do == "unsure"
 
 
+def test_only_the_questions_that_can_change_the_answer():
+    asked = []
+    yes, pick = answers(best=1)
+    count = lambda state, text: asked.append(text) or yes(state, text)  # noqa: E731
+    got = decide(count, pick, ALARM, "CRITICAL", "db-main is not responding", ["Acknowledge", "Sound alarm"])
+    assert got.do == "press" and len(asked) == 2  # the second line cannot win: its chance is below the score of the first
+    asked.clear()
+    # the second line is as likely as the first one, and the truth question is better for it: it wins
+    def tied(state, text, options):
+        return [0.5, 0.5, 0.0] if text.startswith("What happened") else pick(state, text, options)
+    swap = lambda state, text: 0.2 if "database" in text else 1.0  # noqa: E731
+    got = decide(swap, tied, ALARM, "", "x", ["Acknowledge", "Sound alarm"])
+    assert got.line == ALARM[1]
+    # "Does pressing" is not asked if the button is wrong or about money anyway
+    asked.clear()
+    pick = answers(best=0)[1]
+    decide(count, pick, [Line("the game asks something", "go on")], "Out of chips", "Get more", ["Buy chips", "Leave table"])
+    assert not [t for t in asked if t.startswith("Does pressing")]
+
+
 def test_no_money_if_claude_did_not_say_so():
     line = Line("the game asks something", "go on")
     assert decide(*answers(), [line], "Out of chips", "Get more", ["Buy chips", "Leave table"]).do == "unsure"
