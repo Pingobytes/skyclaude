@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from ..types import Frame
 
 LANES = 3
-GATHER_S = 0.03  # Claude writes the next lines this quickly
-LATE_S = 0.9  # most answers come in 0.6 s, some need 4 s: then a second conversation gets the same question
+GATHER_S = 0.01  # Claude writes the next lines this quickly
+LATE_S = 0.55  # most answers come in 0.4-0.6 s, some stall: hedge sooner with a second lane
 TURNS = 8  # then a fresh conversation: old pictures must not count
 NOTE = "Judge only the action named here, on the picture of this message. Earlier messages are over."
 

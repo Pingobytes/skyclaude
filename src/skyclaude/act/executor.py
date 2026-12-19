@@ -64,7 +64,7 @@ class Executor:
                 await asyncio.sleep(ev.ms / 1000.0)
                 continue
             if self.live and prev is not None and prev.kind == "mouse_move" and ev.kind == "mouse_down":
-                await asyncio.sleep(0.015)  # let the target see hover before the press
+                await asyncio.sleep(0.004)  # let the target see hover before the press
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 break

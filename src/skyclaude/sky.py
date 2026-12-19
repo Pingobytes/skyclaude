@@ -375,8 +375,8 @@ class SkyExecutor(Executor):
                 if self.should_stop():
                     raise RuntimeError("stopped")
                 if n:
-                    await asyncio.sleep(0.03)
-                self.backend.click_at(x, y, 0.010)
+                    await asyncio.sleep(0.015)
+                self.backend.click_at(x, y, 0.003)
             res.injected = True
         except Exception as exc:
             res.error = str(exc) or type(exc).__name__
@@ -393,10 +393,10 @@ class SkyExecutor(Executor):
             front = next((w for w in await asyncio.to_thread(kwin.windows) if w["active"]), None)
             if front is not None and (front["id"] != start[1] if app is None else apps.window_of(app, text, [front])):
                 if waited:
-                    await settle(self.video, 2.0, self.should_stop, (start[0], time.monotonic()))
+                    await settle(self.video, 0.8, self.should_stop, (start[0], time.monotonic()))
                 return
             waited = True
-            await asyncio.sleep(0.03)
+            await asyncio.sleep(0.01)
 
     starting: tuple[float, str] | None = None  # when a program was started, and the active window before it
 
@@ -726,10 +726,10 @@ class SkyExecutor(Executor):
             return
         before, began = kwin.pointer(), time.monotonic()
         self.backend.click_at(x, y)
-        await settle(self.video, 0.35, self.should_stop, (began, time.monotonic()), quiet=0.05)
+        await settle(self.video, 0.20, self.should_stop, (began, time.monotonic()), quiet=0.05)
         for ev in plan_events(Command("type", {"text": cmd.args["text"]}, ""), None, HeldState()):
             self.backend.post(ev)
-        await asyncio.sleep(0.04)
+        await asyncio.sleep(0.015)
         if self.should_stop():
             raise RuntimeError("stopped")
         for ev in plan_events(parse_line("press return"), None, HeldState()):

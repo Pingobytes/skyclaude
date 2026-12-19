@@ -166,13 +166,18 @@ def launch(app: App) -> None:
     _start("gio", "launch", app.path)
 
 
+_FOLDER_CACHE: dict[str, str] = {}
+
+
 def folder(text: str) -> str | None:
     w = [x for x in words(text) if x not in {"folder", "directory"}]
     if w == ["home"]:
         return str(Path.home())
     if len(w) == 1 and w[0] in FOLDERS:
-        out = subprocess.run(["xdg-user-dir", FOLDERS[w[0]]], capture_output=True, text=True, check=False).stdout.strip()
-        return out or None
+        key = FOLDERS[w[0]]
+        if key not in _FOLDER_CACHE:
+            _FOLDER_CACHE[key] = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, check=False).stdout.strip()
+        return _FOLDER_CACHE[key] or None
     return None
 
 
