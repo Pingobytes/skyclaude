@@ -484,3 +484,20 @@ def test_done_not_for_me_not_forced_to_retry_after_unseen_proof():
     brain.unseen_proof = True
     assert asyncio.run(run_job(brain, Words("Festival"))) == ("done", "not for me")
     assert len(brain.talk.asked) == 1
+
+
+def test_done_finishes_even_when_interrupted():
+    brain = make([])
+    brain.state = "work"
+    brain.job = asyncio.new_event_loop().create_future()
+    brain._done_summary = "user took over"
+    brain.interrupted.set()
+    asyncio.run(brain._decide_next(1, 0, None, False))
+    assert brain.state == "idle" and brain.job.done() and brain.job.result() == ("done", "user took over")
+
+
+def test_speculate_ignores_punctuation_only_diff():
+    from skyclaude.sky import Listener
+
+    assert Listener._same_words("minimize the video right now", "Minimize the video, right now?")
+    assert not Listener._same_words("minimize the video", "close the video")

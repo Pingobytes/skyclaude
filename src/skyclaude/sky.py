@@ -1590,8 +1590,13 @@ class Listener:
             return self.CLOSE_MS  # "twenty" ... "five"
         return self.LISTEN_MS if raws and not rest and all(self.QUICK.match(r) for r in raws) else self.PAUSE_MS
 
+    @staticmethod
+    def _same_words(a: str, b: str) -> bool:
+        norm = lambda s: re.sub(r"[^\w\s]", "", s.lower()).split()  # noqa: E731
+        return bool(a and b) and norm(a) == norm(b)
+
     def speculate(self, rest: str) -> None:
-        if rest == self.planned:
+        if rest == self.planned or self._same_words(rest, self.planned):
             return
         self.withdraw()
         self.planned, self.hold = rest, asyncio.Event()
@@ -1703,7 +1708,7 @@ class Listener:
                 try:
                     voiced = await self.detector.voiced(pcm)
                 except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError):
-                    self.detector = None
+                    self.detector = Listener.detector = None
                     self.s.out("the speech detector stopped; loudness decides now")
             for ev in vad.feed(pcm, voiced):
                 now = time.monotonic()
@@ -1747,7 +1752,7 @@ class Listener:
                         self.withdraw()
                         tell("nothing")
                         continue
-                    text = known[1] if paused and known[0] == pauses and (self.ran or self.wrote) and not self.planned else await recognize(ev.pcm, rate)
+                    text = known[1] if paused and known[0] == pauses and known[1] else await recognize(ev.pcm, rate)
                     if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate):
                         self.withdraw()
                         tell("nothing")

@@ -36,7 +36,7 @@ def repeats(text: str) -> bool:
 
 
 BACKUP = "Systran/faster-whisper-small"  # on the processor: 0.2 s, a little less exact
-SLOW_S, SLOW_TIMES, PAUSE_S = 1.2, 3, 60.0
+SLOW_S, SLOW_TIMES, PAUSE_S = 0.8, 2, 60.0
 
 
 class Ears:

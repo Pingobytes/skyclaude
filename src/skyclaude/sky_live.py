@@ -456,6 +456,8 @@ class LiveBrain(SkyBrain):
         self.stopped_task = self.state != "idle" or bool(self.inbox)
         self.inbox.clear()
         self.interrupted.set()
+        if self.talk is not None and getattr(self.talk, "interrupt", None):
+            self.talk.interrupt()
         self._finish(status, "")
 
     def _finish(self, status: str, summary: str) -> None:
@@ -867,6 +869,8 @@ class LiveBrain(SkyBrain):
 
     async def _decide_next(self, count: int, acted: int, watching: str | None, skipped: bool) -> None:
         if self.interrupted.is_set():
+            if self._done_summary is not None and not self.inbox:
+                self._finish("done", self._done_summary)
             return  # the loop looks again, or the task is over
         if self.current and self.current.withdrawn:
             self.state = self.before  # as if these words were never said
