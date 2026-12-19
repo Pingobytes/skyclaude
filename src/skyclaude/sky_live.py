@@ -27,7 +27,7 @@ from PIL import Image, ImageChops, ImageStat
 from .act.mapping import Mapping
 from .brain import BrainConfig
 from .clock import ActionTiming
-from .commands import MUTATING, Command, LineParser, Rejected
+from .commands import MUTATING, Command, LineParser, Rejected, parse_line
 from .guess import SETTINGS
 from .desktop import IS_WINDOWS, apps, kwin, part, settings
 from .providers.base import ProviderError
@@ -231,21 +231,21 @@ class LiveBrain(SkyBrain):
     OPENING_S = 3.0
 
     async def _first_step(self, w: Words) -> None:
-        """New request: if one button of the active window clearly fits, click
-        it before Claude looks. Claude then sees the result and goes on."""
-        if self.names is None or self.guess is None or self.cfg.dry_run or self.recipe is not None or w.done and "from memory" in w.done[-1]:
+        """New request: if a semantic desktop intent or one button of the active window
+        clearly fits, run it before Claude looks."""
+        if self.guess is None or self.cfg.dry_run or self.recipe is not None or w.done and "from memory" in w.done[-1]:
             return
         if getattr(self.session, "open_mic", False) and not ASKS.search(w.text):
             return  # perhaps it is no request: Claude decides
         opening, began = self.executor.opening, time.monotonic()
         last = self.executor.last_action
         fresh = opening is not None and last is not None and began - last[1] < 1.5
-        if await self._settings_page(w, began) or not self.guess.possible(w.text):
+        if await self._semantic_intent(w, began) or await self._settings_page(w, began) or self.names is None or not self.guess.possible(w.text):
             return
         found, last_names = None, None
         ready = None
         if not fresh and self._reading is not None:  # it began with your words
-            await asyncio.wait([self._reading], timeout=0.5)
+            await asyncio.wait([self._reading], timeout=0.08)
             if self._reading.done() and self.names.window and self.names.window == await asyncio.to_thread(kwin.active_id):
                 ready = self.names.items
         while True:
@@ -278,6 +278,34 @@ class LiveBrain(SkyBrain):
         await settle(self.video, 0.6, lambda: self.killswitch.stopped or self.interrupted.is_set(), self.executor.last_action)
 
     guessed: tuple[str, str] | None = None
+
+    async def _semantic_intent(self, w: Words, began: float) -> bool:
+        """Match a natural phrasing of a harmless desktop action in ~0.1 ms on CPU, skipping Claude."""
+        if not hasattr(self.guess, "intent"):
+            return False
+        hit = self.guess.intent(w.text)
+        if hit is None:
+            return False
+        raw, sure = hit
+        cmd = parse_line(raw)
+        if not isinstance(cmd, Command):
+            return False
+        if w.hold is not None:
+            await w.hold.wait()
+        if w.withdrawn or self.interrupted.is_set() or self.killswitch.stopped or self.inbox != [w]:
+            return True
+        res = await self.executor.execute(cmd, self.ring.newest())
+        if res.error:
+            return False  # fall back to Claude cleanly
+        ms = (time.monotonic() - began) * 1000
+        self.print(f"semantic: {raw} ({ms:.0f} ms, fits {sure:.2f})")
+        self._log("semantic_intent", command=raw, sure=round(sure, 3), ms=round(ms))
+        self._last_dispatch_t = self.clock.now()
+        w.done.append(f"{raw} (ok)")
+        self.inbox.clear()
+        self.confirmed += w.done
+        self._finish("done", raw)
+        return True
 
     async def _settings_page(self, w: Words, began: float) -> bool:
         """"Make the text bigger" while System Settings is open or named."""
@@ -1386,6 +1414,9 @@ class LiveBrain(SkyBrain):
             return self._skip
         if cmd.verb == "window" and not cmd.args.get("app") and any(c.startswith("window focus ") and "(error:" in c for c in self.confirmed[-2:]):
             return "previous window focus failed; refusing to act on the wrong active window"
+        if cmd.verb == "press" and "+".join(cmd.args.get("keys") or []).lower() in {"ctrl+w", "ctrl+f4", "alt+f4"} \
+                and any((c.startswith(("tap ", "window focus ")) and "(error:" in c) for c in self.confirmed[-2:]):
+            return "previous tap/focus failed; refusing to close the wrong tab or window"
         if cmd.verb not in MUTATING or self.cfg.dry_run or cmd.verb in {"open", "window"}:
             return ""
         waited = 0.0

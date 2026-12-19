@@ -189,3 +189,19 @@ def same_name(a: str, b: str) -> bool:
         return " ".join(s.lower().replace("&", " and ").replace("_", "").rstrip(" .…:").split())
 
     return plain(a) == plain(b)
+
+
+def close_name(a: str, b: str) -> bool:
+    """Prefix/substring match for truncated browser tabs and long labels (never short words)."""
+    def plain(s: str) -> str:
+        return " ".join(s.lower().replace("&", " and ").replace("_", "").rstrip(" .…:").split())
+
+    pa, pb = plain(a), plain(b)
+    if not pa or not pb:
+        return False
+    if pa == pb:
+        return True
+    short, long = (pa, pb) if len(pa) <= len(pb) else (pb, pa)
+    if len(short) < 6 or (len(short) < 8 and len(short.split()) < 2):
+        return False
+    return long.startswith(short) or (len(short) >= 10 and short in long)

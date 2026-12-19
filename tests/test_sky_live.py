@@ -566,3 +566,61 @@ def test_sonnet_disables_thinking_in_at_once():
     assert "CLAUDE_CODE_EXTRA_BODY" in at_once("sonnet")
     assert "CLAUDE_CODE_EXTRA_BODY" in at_once("haiku")
     assert "CLAUDE_CODE_EXTRA_BODY" in at_once("claude-sonnet-4-6")
+
+
+def test_wrong_tab_guard_blocks_ctrl_w_after_failed_tap():
+    from skyclaude.commands import Command
+
+    brain = make([])
+    frame = brain.ring.newest()
+    brain.confirmed = ['tap "Wikipedia - Wiki" (error: 0 places with the text \'Wikipedia - Wiki\')']
+    why = asyncio.run(brain._may_run(Command("press", {"keys": ["ctrl", "w"]}, "press ctrl+w"), frame, first=False))
+    assert "refusing to close" in why
+
+
+def test_window_list_reports_multi_monitor_direction():
+    from types import SimpleNamespace
+    from skyclaude.sky import window_list
+
+    frame = SimpleNamespace(width=1280, height=720, display=SimpleNamespace(x=1920, y=0, width_pt=1920, height_pt=1080))
+    wins = [
+        {"app": "chrome", "title": "YouTube", "x": 100, "y": 100, "w": 1200, "h": 800, "minimized": False, "active": False},
+        {"app": "code", "title": "Editor", "x": 4000, "y": 100, "w": 1200, "h": 800, "minimized": False, "active": True},
+    ]
+    text = window_list(wins, frame)
+    assert "on left screen" in text
+    assert "on right screen" in text
+
+
+def test_close_name_matches_truncated_tabs_without_short_false_positives():
+    from skyclaude.linux.names import close_name
+
+    assert close_name("2027 City Rowing Championship - Wikipedia", "2027 City Rowing Championship - Wiki")
+    assert close_name("YouTube - Music Video", "YouTube - Music…")
+    assert not close_name("OK", "OK Cancel")
+    assert not close_name("Save", "Save As")
+
+
+def test_memory_recalls_through_spoken_filler_noise(tmp_path):
+    from skyclaude.learned import Memory
+
+    mem = Memory(tmp_path / "mem.json")
+    assert mem.learn("check my calendar", [('open "https://calendar.google.com"', "")])
+    found = mem.recall("um... can you just check my calendar for me?")
+    assert found is not None
+    assert found[1][0][0].raw == 'open "https://calendar.google.com"'
+
+
+def test_semantic_intent_routes_locally_without_false_positives():
+    from pathlib import Path
+    from skyclaude.guess import Guess
+
+    model_dir = Path("~/.skyclaude/models/potion-base-32M").expanduser()
+    if not model_dir.exists():
+        return
+    g = Guess(model_dir)
+    hit = g.intent("make the screen darker please")
+    assert hit is not None and hit[0] == "system brightness down"
+    assert g.intent("close the Wikipedia tab") is None
+    assert g.intent("don't mute the audio") is None
+    assert g.intent("minimize Chrome") is None

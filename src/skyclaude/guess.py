@@ -37,6 +37,55 @@ NAV_ROLES = {"list item", "page tab", "menu", "link", "tree item"}
 SMALL = {"the", "a", "an", "my", "me", "to", "of", "at", "please", "and"}
 HELPERS = {"show", "switch", "open", "go", "view", "see", "page", "button", "menu", "tab", "panel", "new", "creat", "create", "make"}
 
+# Harmless, reversible desktop intents matched semantically in ~4 ms on CPU (0 VRAM)
+# when rigid regexes in instant.py miss natural speech phrasing.
+INTENT_SURE, INTENT_AHEAD = 0.74, 0.05
+NOT_INTENT = re.compile(
+    r"\b(?:not|never|without|don'?t|do not|except|instead|unless|until|when|whenever|if|before|after|"
+    r"how|why|who|what|where|which|compare|count|summari[sz]e|explain|write|type|dictate|search|google|"
+    r"find|click|tap|drag|draw|circle|highlight|annotate|point|remind|timer|alarm|send|email|message|"
+    r"delete|remove|buy|pay|install|close|quit|exit|kill|restart|reboot|shutdown|lock|sleep)\b|\d",
+    re.I,
+)
+# Words that belong to generic desktop intents; extra unknown words likely name a specific app, tab, or file.
+INTENT_COMMON = set(
+    "the a an my me i of to in on at for with by from into out up down off back over again "
+    "this that it current active screen display monitor brightness light dim dimmer dark darker "
+    "bright brighter volume sound audio speaker speakers quiet quieter loud louder mute unmute silence shut "
+    "music song track video media play pause resume stop skip next previous last forward page website site "
+    "browser tab tabs window windows refresh reload zoom bigger larger smaller shrink reset normal size text "
+    "scroll top bottom screenshot capture picture photo take grab desktop hide minimize maximize fullscreen full "
+    "copy paste undo redo select all reopen restore bring make turn put go jump switch cycle start open fresh "
+    "another closed closing bit little notch slightly more less please can you could would just now ok okay hey "
+    "get way fill enlarge revert change thing playback toggle lower raise softer louder".split()
+)
+INTENTS: list[tuple[str, list[str]]] = [
+    ("system brightness down", ["dim the screen", "make the screen darker", "lower display brightness", "turn down the brightness"]),
+    ("system brightness up", ["brighten the screen", "make the screen brighter", "raise display brightness", "turn up the brightness"]),
+    ("system volume down", ["turn down the sound", "make the audio quieter", "lower the volume", "softer audio"]),
+    ("system volume up", ["turn up the sound", "make the audio louder", "raise the volume", "louder audio"]),
+    ("system sound off", ["mute the audio", "silence the speakers", "turn off the sound", "shut off the audio"]),
+    ("system sound on", ["unmute the audio", "turn the sound back on", "restore the audio"]),
+    ("system media toggle", ["pause or resume playback", "toggle media playback", "pause the audio"]),
+    ("system media next", ["skip to the next track", "jump to the next song", "next video"]),
+    ("system media previous", ["go back to the previous song", "previous track", "last song"]),
+    ("press ctrl+t", ["open a fresh browser tab", "start another tab", "new browser tab"]),
+    ("press ctrl+shift+t", ["bring back the tab I closed", "restore the closed tab", "undo closing tab"]),
+    ("press ctrl+tab", ["switch to the next tab", "go to the next browser tab", "cycle tab forward"]),
+    ("press ctrl+shift+tab", ["switch to the previous tab", "go to the last browser tab", "cycle tab backward"]),
+    ("press f5", ["reload this website", "refresh the current page", "reload the browser"]),
+    ("press alt+left", ["go back to the previous page", "navigate back a page"]),
+    ("press alt+right", ["go forward a page", "navigate forward"]),
+    ("press ctrl+=", ["make the text larger", "zoom into the page", "enlarge the page"]),
+    ("press ctrl+-", ["make the text smaller", "zoom out of the page", "shrink the page"]),
+    ("press ctrl+0", ["reset the page zoom", "normal text size", "default zoom"]),
+    ("system screenshot screen", ["take a picture of my screen", "capture the screen", "grab a screenshot"]),
+    ("window minimize", ["hide this window", "minimize the current window", "get this window out of the way"]),
+    ("window maximize", ["maximize the current window", "make this window fill the screen", "enlarge this window"]),
+    ("press ctrl+z", ["undo the last thing", "revert that change"]),
+    ("press ctrl+shift+z", ["redo the last thing", "bring that change back"]),
+]
+
 
 def stem(word: str) -> str:
     return re.sub(r"(?:ies|es|s|ing|ed)$", "", word.lower())
@@ -53,6 +102,44 @@ class Guess:
 
         self.model = StaticModel.from_pretrained(str(folder))
         self.model.encode(["warm up"])
+        self._build_intents()
+
+    def _build_intents(self) -> None:
+        import numpy as np
+
+        phrases, owners = [], []
+        for idx, (_cmd, examples) in enumerate(INTENTS):
+            for ex in examples:
+                phrases.append(ex)
+                owners.append(idx)
+        v = self.model.encode(phrases).astype("float32")
+        v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
+        self._intent_v = v
+        self._intent_own = np.array(owners)
+
+    def intent(self, request: str) -> tuple[str, float] | None:
+        """Semantically match a single harmless desktop intent in ~4 ms on CPU (0 VRAM)."""
+        import numpy as np
+
+        if SPLIT.search(request.strip()):
+            return None  # multi-clause requests go to instant.split() or Claude
+        s = clean(request)
+        if not 2 <= len(s.split()) <= 10 or NOT_INTENT.search(s) or RISKY.search(s) or WEIGHTY.search(s):
+            return None
+        # Refuse if the user named a specific app, tab, or object outside generic desktop vocabulary.
+        tokens = re.findall(r"[a-z]+", s.lower())
+        if any(t not in INTENT_COMMON for t in tokens):
+            return None
+        q = self.model.encode([s]).astype("float32")[0]
+        q /= np.linalg.norm(q) + 1e-9
+        best = np.full(len(INTENTS), -1.0, "float32")
+        np.maximum.at(best, self._intent_own, self._intent_v @ q)
+        order = best.argsort()[::-1]
+        score = float(best[order[0]])
+        margin = score - float(best[order[1]]) if len(order) > 1 else 1.0
+        if score < INTENT_SURE or margin < INTENT_AHEAD:
+            return None
+        return INTENTS[order[0]][0], score
 
     def scores(self, request: str, names: list[str]):
         import numpy as np

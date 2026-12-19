@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote_plus, unquote_plus
 
 from .commands import Command, parse_line
+from .instant import spoken
 
 KEEP = {"system", "open", "settle", "window", "tap", "set", "type", "press"}
 IGNORE = {"say", "done", "note"}
@@ -71,8 +72,9 @@ def slot_of(request: str, raws: list[str]) -> str | None:
 
 def shape(request: str) -> tuple[str, list[str]]:
     """("calculate # times #", ["77", "29"])"""
-    s = re.sub(r"\s+", " ", request.lower()).strip(" .!?,")
-    s = re.sub(r"^(?:please|can you|could you)\s+|\s*,?\s*please$", "", s)
+    s = re.sub(r"\s+", " ", spoken(request).lower()).strip(" .!?,")
+    s = re.sub(r"^(?:(?:please|can you|could you|would you|just|now|so|well|okay|ok)\b[,\s]*)+", "", s)
+    s = re.sub(r"(?:[,\s]*\b(?:please|for me|real quick|right now)\b)+$", "", s).strip(" .!?,")
     return NUMBER.sub("#", s), NUMBER.findall(s)
 
 
@@ -132,12 +134,13 @@ class Memory:
 
     def recall(self, request: str) -> tuple[str, list[tuple[Command, str]]] | None:
         """(key, [(command, app that must have the keyboard)])"""
-        exact = request.lower().strip(" .!?,")
-        key, numbers = shape(request)
+        cleaned = spoken(request)
+        exact = cleaned.lower().strip(" .!?,")
+        key, numbers = shape(cleaned)
         key = exact if exact in self.items else key
         item, words = self.items.get(key), ""
         if item is None and not numbers:
-            found = self._like(request)
+            found = self._like(cleaned)
             if found is None:
                 return None
             key, words = found
