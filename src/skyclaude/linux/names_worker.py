@@ -34,7 +34,7 @@ ROLES = {"push button", "button", "toggle button", "check box", "radio button", 
          "menu", "page tab", "link", "tree item", "combo box", "entry", "push button menu", "switch", "icon", "table cell"}
 STATES = {"check box", "switch", "toggle button", "radio button", "check menu item", "radio menu item"}
 FIXED = {"static", "label", "heading", "status bar"}  # text that the program shows
-LIMIT_S = 0.4
+LIMIT_S = 0.2
 FAR_S = 0.12  # for the part of a web page that is not in the window
 BROWSER_WAKES_S = 0.35
 MAX_HIDDEN, KEPT = 240, 3000
@@ -200,7 +200,7 @@ def read(msg):
         # A browser builds the list of a new page only after the first question, and before that it has only its own buttons.
         browser = node.get_toolkit_name() in {"Chromium", "Gecko"}
         while (not out or browser and not page.web) and (msg["pid"], msg["title"]) not in awake and time.monotonic() - began < BROWSER_WAKES_S:
-            time.sleep(0.03)
+            time.sleep(0.015)
             page = Page(msg.get("typed", ()), msg.get("far", False))
             walk(node, out, began + LIMIT_S, page)
         awake.add((msg["pid"], msg["title"]))
@@ -309,7 +309,7 @@ def press(n, called):
 
 def main():
     Atspi.init()
-    Atspi.set_timeout(250, 500)  # an application that hangs must not hang us
+    Atspi.set_timeout(120, 250)  # an application that hangs must not hang us
     was = True
     try:
         was = status()
