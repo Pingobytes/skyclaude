@@ -258,7 +258,7 @@ class InstantLane:
         if not app or not (self.apps.is_browser(app) or BROWSERS.search(app.name)):
             return []
         return [Instant(s, Command("window", {"action": "focus", "app": app.name}, f'window focus "{app.name}"')),
-                Instant(s, Command("press", {"keys": ["ctrl", "t"]}, "press ctrl+t"), True)]
+                Instant(s, parse_line("press ctrl+t"), True)]
 
     def _split(self, text: str, size: tuple[int, int], partial: bool) -> tuple[list[Instant], str]:
         steps: list[Instant] = []

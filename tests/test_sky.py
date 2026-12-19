@@ -486,3 +486,8 @@ def test_the_video_window_is_found():
                {"title": "Cooking rice - Chrome", "minimized": False}]
     assert sky.apps.video_window(["Cooking rice"], windows) is windows[2]
     assert sky.apps.video_window([], windows) is windows[1] and sky.apps.video_window([], windows[:1]) is None
+
+
+def test_a_new_tab_in_a_browser_uses_real_keys(index):
+    steps, _ = InstantLane(index).split("open a new tab in firefox")
+    assert steps[1].command.args == parse_line("press ctrl+t").args
