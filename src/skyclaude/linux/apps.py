@@ -148,6 +148,15 @@ def window_of(app: App | None, text: str, windows: list[dict]) -> dict | None:
     return None
 
 
+def video_window(titles: list[str], windows: list[dict]) -> dict | None:
+    """The window that shows the video: its title has the title of the player, or names a video site."""
+    for wanted in [*titles, "youtube"]:
+        hits = [w for w in windows if wanted.lower() in w.get("title", "").lower()]
+        if hits:
+            return next((w for w in hits if not w.get("minimized")), hits[0])
+    return None
+
+
 def _start(*cmd: str) -> None:
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)

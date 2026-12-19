@@ -80,6 +80,20 @@ def _players() -> dict[str, str]:
     return states
 
 
+def video_titles() -> list[str]:
+    """Titles of what plays or is paused now, what plays first."""
+    found = []
+    for n, state in sorted(_players().items(), key=lambda x: x[1] != "Playing"):
+        if state in {"Playing", "Paused"}:
+            try:
+                title = _get(n, "/org/mpris/MediaPlayer2", PLAYER, "Metadata").get("xesam:title", (None, ""))[1]
+            except RuntimeError:
+                continue
+            if title:
+                found.append(title)
+    return found
+
+
 def playing(_value: str) -> str:
     for n, state in _players().items():
         if state == "Playing":

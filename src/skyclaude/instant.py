@@ -13,6 +13,37 @@ from .commands import WINDOW_WORDS, Command, parse_line
 from .decide.local import RISKY
 from .desktop import apps as _apps
 
+# Words that are said and mean nothing: "so can you, um... open up Chrome".
+VERBATIM = re.compile(r"\b(?:type|write|dictate|enter|say|reply|remind|note)\b", re.I)  # here every word counts
+NOISE = [
+    (re.compile(r"\.{2,}|\u2026"), " "),
+    (re.compile(r"(?<![\w'-])(?:um+|uh+|erm|hmm+)(?![\w'-]),?", re.I), " "),
+    (re.compile(r"\b(the|a|an|to|can|you|it|it's|i|just|and)(?:\s+\1)+(?![\w'])", re.I), r"\1"),
+    (re.compile(r"(?:,\s*)+(?=,)"), ""),
+    (re.compile(r"\b((?:can|could|would) you)\b[,\s]+(?=\1\b)", re.I), ""),
+    (re.compile(r"\bopen up\b", re.I), "open"),
+    # "..., or like it's paused right now, but can you just minimize it?" says the same thing again.
+    (re.compile(r",?\s+or (?:like )?it(?:'s| is) (?:paused|playing)(?: right now)?", re.I), ""),
+    (re.compile(r"(\b(minimi[sz]e|maximi[sz]e|pause)\b.+?),?\s+but (?:can|could) you (?:just )?\2 it\b[.?!]*$", re.I), r"\1"),
+    (re.compile(r"\s+(?=[,.?!])"), ""),
+    (re.compile(r"\s{2,}"), " "),
+]
+VIDEO = re.compile(r"(?P<a>minimi[sz]e|switch to|focus(?: on)?|bring up)\s+(?:the|this|that|my)\s+(?:youtube\s+)?(?:video|movie)(?:\s+(?:window|tab))?"
+                   r"(?:\s+(?:(?:that|which)(?:'s| is)?\s+)?(?:(?:currently\s+)?(?:playing|paused|running|on)))?(?:\s+right(?:\s+now)?)?", re.I)
+NEW_TAB_IN = re.compile(r"(?:open\s+)?(?:(?:a|another)\s+)?new tab\s+(?:in|on)\s+(.+)", re.I)
+BROWSERS = re.compile(r"\b(?:chrome|chromium|firefox|brave|edge|vivaldi|falkon|opera|librewolf|zen)\b", re.I)
+NEW_WINDOW_IN = re.compile(r"(?:open\s+)?(?:(?:a|another)\s+)?new window\s+(?:in|on|of|for)\s+(.+)", re.I)
+
+
+def spoken(text: str) -> str:
+    """The words without the noise of speech."""
+    if VERBATIM.search(text):
+        return text
+    s = text
+    for pattern, new in NOISE:
+        s = pattern.sub(new, s)
+    return s.strip(" ,")
+
 SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*[,;]\s+|(?<=[a-z0-9])\.\s+", re.I)
 POLITE = re.compile(r"^(?:(?:oh|ah|hey|hi|um+|uh+|so|well|and|also|then|alright|all right|please|can you|could you|would you|just|now|okay|ok|i want you to|i need you to|i'd like you to|go ahead and)\b[,\s]*)+|[\s,]*\b(?:please|for me|real quick|quickly|now|again please)\b[.!?]*$|[.!?,\s]+$", re.I)
 # "Close it when the download is done", "mute it, but not Spotify": the rest changes the first part.
@@ -96,6 +127,7 @@ class InstantLane:
     def __init__(self, apps: AppIndex | None = None):
         self.apps = apps or AppIndex()
         self.now = hands.State  # hands.py: numbers on the screen, something to repeat, ...
+        self.titled = lambda name: False  # is there an open window with this in its title?
 
     def match(self, clause: str, size: tuple[int, int] = (1280, 720)) -> Instant | None:
         s = clean(clause)
@@ -110,6 +142,11 @@ class InstantLane:
         cmd = everyday.match(s, self.apps)
         if cmd is not None:
             return Instant(s, cmd, cmd.verb != "press" or len(cmd.args["keys"]) > 1 or cmd.args["keys"] == ["f5"])
+        if m := VIDEO.fullmatch(s):
+            action = "minimize" if m["a"].lower().startswith("minimi") else "focus"
+            return Instant(s, Command("window", {"action": action, "app": "@video"}, f'window {action} "@video"'))
+        if (m := NEW_WINDOW_IN.fullmatch(s)) and (app := self.apps.find(m[1])) is not None:
+            return Instant(s, Command("open", {"app": app, "text": app.name, "new": True}, f'open "{app.name}" in a new window'))
         if m := PLAY_ON.fullmatch(s):
             target = search("youtube", m["q"])
             return Instant(s, Command("open", {"target": target, "text": target, "search": True}, f'open "{target}"')) if target else None
@@ -173,9 +210,13 @@ class InstantLane:
             app = ""
             if not re.fullmatch(IT, what, re.I):
                 found = self.apps.find(what)
-                if found is None:
+                if found is not None:
+                    app = found.name
+                elif action in {"focus", "minimize", "maximize"} and len(what.split()) <= 4 and not VAGUE.search(what) \
+                        and not re.search(r"\b(?:tab|page|button|mode|video|movie)$", what, re.I) and self.titled(what):
+                    app = what  # a window that has this in its title
+                else:
                     return None
-                app = found.name
             raw = f"window {action}" + (f' "{app}"' if app else "")
             return Instant(s, Command("window", {"action": action, "app": app}, raw))
         return None
@@ -206,8 +247,18 @@ class InstantLane:
         partial: the speaker may go on, so the last clause is never taken
         ("open chrome" could become "open chrome settings").
         """
-        steps, rest = self._split(text, size, partial)
-        return ([], text) if steps and CONDITION.match(rest) else (steps, rest)
+        steps, rest = self._split(spoken(text), size, partial)
+        return ([], text) if not steps and rest or steps and CONDITION.match(rest) else (steps, rest)
+
+    def tab_in(self, clause: str) -> list[Instant]:
+        """"open a new tab in Chrome": go to Chrome, then the key."""
+        s = clean(clause)
+        m = NEW_TAB_IN.fullmatch(s)
+        app = m and self.apps.find(m[1])
+        if not app or not (self.apps.is_browser(app) or BROWSERS.search(app.name)):
+            return []
+        return [Instant(s, Command("window", {"action": "focus", "app": app.name}, f'window focus "{app.name}"')),
+                Instant(s, Command("press", {"keys": ["ctrl", "t"]}, "press ctrl+t"), True)]
 
     def _split(self, text: str, size: tuple[int, int], partial: bool) -> tuple[list[Instant], str]:
         steps: list[Instant] = []
@@ -228,6 +279,10 @@ class InstantLane:
                 continue
             if steps and everyday.is_remark(rest, steps[-1].command.verb):
                 return ([], text) if partial else (steps, "")  # "mute it, the neighbors will hear"
+            if both := self.tab_in(clause):
+                steps += both
+                rest = tail
+                continue
             hit = self.there(clause, steps) or self.match(clause, size)
             if hit is not None and steps and hit.command.raw == steps[-1].command.raw:
                 rest = tail  # "minimize everything and show the desktop"

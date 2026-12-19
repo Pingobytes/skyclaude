@@ -798,7 +798,13 @@ class SkyExecutor(Executor):
         if not text:
             await self._arrival()  # "open Firefox and put it on the left"
         found = await asyncio.to_thread(kwin.windows)
-        if text:
+        if text == "@video":  # instant.py: "minimize the video that is playing"
+            from .linux import system
+
+            window = apps.video_window(await asyncio.to_thread(system.video_titles), found)
+            if window is None:
+                raise ValueError("no window shows a video")
+        elif text:
             window = apps.window_of(self.index.find(text), text, found)
             if window is None:
                 raise ValueError(f"no open window of {text!r}")
@@ -942,7 +948,6 @@ class SkyExecutor(Executor):
 
             if not quick.lock.locked():
                 self._warmer.submit(load)
-        self._warm_fast()
 
     _fast_failed_at = float("-inf")
 
@@ -1276,6 +1281,8 @@ class Session:
         self.lane = InstantLane()
         self.hands = Hands(self)
         self.lane.now = self.hands.state
+        if not IS_WINDOWS:
+            self.lane.titled = lambda name: apps.window_of(None, name, kwin.windows()) is not None
         self.provider, self.decider = get_provider(cfg.provider, cfg), get_decider(cfg.decider, cfg)
         self.video = LiveVideo(self.clock, self.ring, max_edge=cfg.max_edge, quality=cfg.jpeg_quality, data_dir=cfg.data_dir)
         self.video.eyes = getattr(self, "eyes", None)
@@ -1648,6 +1655,11 @@ class Listener:
         norm = lambda s: re.sub(r"[^\w\s]", "", s.lower()).split()  # noqa: E731
         return bool(a and b) and norm(a) == norm(b)
 
+    def for_claude(self, rest: str) -> bool:
+        """False if the whole sentence runs on this computer: then no look must start."""
+        f = self.s.ring.newest()
+        return bool(self.s.lane.split(rest, (f.width, f.height))[1])
+
     def speculate(self, rest: str) -> None:
         if rest == self.planned or self._same_words(rest, self.planned):
             return
@@ -1737,7 +1749,8 @@ class Listener:
                 body = self.addressed(text)
                 if body and not self.dictating and (f := self.s.ring.newest()) is not None:
                     _, early_rest = self.s.lane.split(body, (f.width, f.height), partial=True)
-                    if early_rest and len(early_rest.split()) >= 2 and self.ACTION_START.search(early_rest) and not self.DANGLING_END.search(early_rest):
+                    if early_rest and len(early_rest.split()) >= 2 and self.ACTION_START.search(early_rest) and not self.DANGLING_END.search(early_rest) \
+                            and self.for_claude(early_rest):
                         self.speculate(early_rest)
                 while paused and pause == pauses and vad._active and vad._silent_ms < need:
                     await asyncio.sleep(0.004)
@@ -1747,7 +1760,7 @@ class Listener:
                     return await self.write(text)
             # A whole sentence and then silence: no need to wait for the end of the pause.
             rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."), silent=bool(pause))
-            if rest and len(rest.split()) >= 2:
+            if rest and len(rest.split()) >= 2 and self.for_claude(rest):
                 if pause:
                     self.speculate(rest)
                 elif (

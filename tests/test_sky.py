@@ -451,3 +451,38 @@ def test_the_pointer_is_told_after_the_click(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out == ""
     backend.post(OSEvent("mouse_down", None, None, button="right"))
     assert capsys.readouterr().out == "@at 5 6\n"
+
+
+def test_noise_of_speech_does_not_send_a_request_to_claude(index):
+    lane = InstantLane(index)
+    lane.titled = lambda name: name == "Project Notes"
+    for text, raws in {
+        "um... can you, um, can you open up the calculator": ['open "KCalc"'],
+        "maximize the the window": ["window maximize"],
+        "open a new tab in firefox": ['window focus "Firefox"', "press ctrl+t"],
+        "can you open a new window in Firefox": ['open "Firefox" in a new window'],
+        "so can you just... Minimize the video that's playing right now or like it's it's paused right now, "
+        "but can you just minimize it?": ['window minimize "@video"'],
+        "switch to Project Notes": ['window focus "Project Notes"'],
+    }.items():
+        steps, rest = lane.split(text)
+        assert [s.command.raw for s in steps] == raws and not rest, text
+    assert lane.split("switch to Something Else")[0] == []  # no window has this title
+    assert lane.split("um... why is this slow") == ([], "um... why is this slow")  # Claude gets your words
+    assert lane.split("type um hello")[0][0].command.args["text"] == "um hello"  # dictation keeps every word
+
+
+def test_no_claude_look_starts_for_what_runs_here(index):
+    async def go():
+        s = FakeSession(index)
+        ear = sky.Listener(s, None)
+        assert not ear.for_claude("open the calculator") and ear.for_claude("open the calculator and add two numbers")
+
+    asyncio.run(go())
+
+
+def test_the_video_window_is_found():
+    windows = [{"title": "Mail", "minimized": False}, {"title": "Rowing final - YouTube - Chrome", "minimized": False},
+               {"title": "Cooking rice - Chrome", "minimized": False}]
+    assert sky.apps.video_window(["Cooking rice"], windows) is windows[2]
+    assert sky.apps.video_window([], windows) is windows[1] and sky.apps.video_window([], windows[:1]) is None
