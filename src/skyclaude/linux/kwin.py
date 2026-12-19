@@ -177,6 +177,19 @@ def active_id() -> str:
     return evaluate("workspace.activeWindow ? String(workspace.activeWindow.internalId) : ''")
 
 
+def snapshot() -> tuple[str, tuple[float, float], list[dict]]:
+    """Active window id, cursor position, and stacking-order windows in one KWin script call."""
+    data = evaluate(
+        "({active: workspace.activeWindow ? String(workspace.activeWindow.internalId) : '', "
+        "pointer: [workspace.cursorPos.x, workspace.cursorPos.y], "
+        "windows: workspace.stackingOrder.filter(w => w.normalWindow && !w.skipTaskbar).reverse().map(w => ({"
+        "id: String(w.internalId), app: String(w.desktopFileName || w.resourceClass), cls: String(w.resourceClass), "
+        "title: String(w.caption), x: w.frameGeometry.x, y: w.frameGeometry.y, w: w.frameGeometry.width, "
+        "h: w.frameGeometry.height, minimized: w.minimized, active: w === workspace.activeWindow}))})")
+    px, py = data["pointer"]
+    return data["active"], (float(px), float(py)), data["windows"]
+
+
 def app_window(pid: int, action: str) -> bool:
     """Our own window. hide: the window behind it gets the keyboard. show: back, but it does
     not take the keyboard. secret: the round button and its messages are not in the pictures

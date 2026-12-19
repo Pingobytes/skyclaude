@@ -30,6 +30,7 @@ from .clock import ActionTiming
 from .commands import MUTATING, Command, LineParser, Rejected, parse_line
 from .guess import SETTINGS
 from .desktop import IS_WINDOWS, apps, kwin, part, settings
+_REAL_KWIN = (getattr(kwin, "active_id", None), getattr(kwin, "pointer", None), getattr(kwin, "windows", None))
 from .providers.base import ProviderError
 from .instant import harmless
 from .learned import IGNORE, Memory, shape
@@ -113,7 +114,7 @@ def film(frames: list[Frame], now: float) -> tuple[Frame, str] | None:
         img.draft("RGB", (w, h))  # decode at a smaller size
         strip.paste(img.convert("RGB").resize((w, h)), (i * w, 0))
     buf = BytesIO()
-    strip.save(buf, "JPEG", quality=65)
+    strip.save(buf, "JPEG", quality=50)
     ages = ", ".join(f"{now - f.t:.1f} s" for f in picked)
     return Frame(jpeg=buf.getvalue(), width=strip.width, height=h, t=picked[-1].t, label="film"), ages
 
@@ -275,7 +276,7 @@ class LiveBrain(SkyBrain):
         self.guessed = (f'tap "{item.name}"', (await asyncio.to_thread(kwin.active_window))[0])
         self.feedback.append(f"This computer guessed the first step and clicked {item.name!r}. If that was right, go on from here, or write done "
                              "if nothing is left. If it was wrong, go back and do it right.")
-        await settle(self.video, 0.6, lambda: self.killswitch.stopped or self.interrupted.is_set(), self.executor.last_action)
+        await settle(self.video, 0.3, lambda: self.killswitch.stopped or self.interrupted.is_set(), self.executor.last_action)
 
     guessed: tuple[str, str] | None = None
 
@@ -332,7 +333,7 @@ class LiveBrain(SkyBrain):
         self.feedback.append(f"This computer opened the settings page {page.name!r} as a first step. Nothing is changed yet. If this is the right page, "
                              'go on from here, or write done if nothing is left. If it is the wrong page, use open "settings:NAME".')
         # A page that is already open changes quickly; a new window needs longer.
-        await settle(self.video, 1.5, lambda: self.killswitch.stopped or self.interrupted.is_set(), self.executor.last_action)
+        await settle(self.video, 0.7, lambda: self.killswitch.stopped or self.interrupted.is_set(), self.executor.last_action)
         return True
 
     def _items_of(self, opening) -> list:
@@ -639,7 +640,7 @@ class LiveBrain(SkyBrain):
             self.spare = await self.talker.converse(self.system)  # ready before it is needed
         return self.talk
 
-    async def _news(self, frame: Frame, ages: str) -> str:
+    async def _news(self, frame: Frame, ages: str, snap: tuple | None = None) -> str:
         lines = [f"time {self.clock.now():.1f} s"]
         for w in self.inbox:
             talking = w.hold is not None and not w.hold.is_set()
@@ -653,10 +654,13 @@ class LiveBrain(SkyBrain):
                 nothing = self._nothing_opened()
                 if nothing:
                     self.feedback.append(nothing)
-                d, (px, py), win_list = frame.display, *(await asyncio.gather(
-                    asyncio.to_thread(kwin.pointer),
-                    asyncio.to_thread(kwin.windows),
-                ))
+                if snap is not None:
+                    d, (px, py), win_list = frame.display, snap[1], snap[2]
+                else:
+                    d, (px, py), win_list = frame.display, *(await asyncio.gather(
+                        asyncio.to_thread(kwin.pointer),
+                        asyncio.to_thread(kwin.windows),
+                    ))
                 if d is not None:
                     lines.append(f"The pointer is at {round((px - d.x) * frame.width / d.width_pt)} "
                                  f"{round((py - d.y) * frame.height / d.height_pt)} (not drawn in the picture).")
@@ -755,15 +759,20 @@ class LiveBrain(SkyBrain):
         frame = self.ring.newest()
         history = [f for f in self.ring.latest(64) if f.changed and self.sent_t < f.t < frame.t] if self.state != "idle" else []
         strip = await asyncio.to_thread(film, history, frame.t)
+        snap = None
         try:
-            self.active = await asyncio.to_thread(kwin.active_id)
+            if hasattr(kwin, "snapshot") and (kwin.active_id, kwin.pointer, kwin.windows) == _REAL_KWIN:
+                snap = await asyncio.to_thread(kwin.snapshot)
+                self.active = snap[0]
+            else:
+                self.active = await asyncio.to_thread(kwin.active_id)
         except Exception:
             self.active = ""
         self.judged = {}
         self.names_since = last[0] if (last := self.executor.last_action) is not None else float("-inf")
         zooms, self.extra_images = self.extra_images, []
         pictures = ([strip[0]] if strip else []) + zooms + [frame]
-        text = await self._news(frame, strip[1] if strip else "")
+        text = await self._news(frame, strip[1] if strip else "", snap)
         if zooms:
             text += f"\nBefore the last picture: {len(zooms)} zoomed picture(s) from inspect. Never take coordinates from them."
         if self.state == "idle" and not self.inbox:

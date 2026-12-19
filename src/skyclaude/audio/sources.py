@@ -81,7 +81,7 @@ async def _pipewire_chunks(rate: int, chunk_ms: int) -> AsyncIterator[bytes]:
             tries = 0
         tries, began = tries + 1, time.monotonic()
         proc = await asyncio.create_subprocess_exec(
-            *at_once("pw-record", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "-"),
+            *at_once("pw-record", "--latency=10ms", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "-"),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         try:
             while True:

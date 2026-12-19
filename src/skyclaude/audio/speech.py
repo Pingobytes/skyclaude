@@ -80,7 +80,7 @@ class SpeechDetector:
     async def _listen_to_speakers(self) -> None:
         """What this computer plays now. Only its loudness is used."""
         command = [sys.executable, "-I", str(Path(__file__).parents[1] / "windows" / "loopback.py")] if IS_WINDOWS else \
-            at_once("pw-record", "-P", "{ stream.capture.sink=true }", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
+            at_once("pw-record", "--latency=10ms", "-P", "{ stream.capture.sink=true }", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
         proc = await asyncio.create_subprocess_exec(
             *command, stdin=asyncio.subprocess.PIPE if IS_WINDOWS else None, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         try:

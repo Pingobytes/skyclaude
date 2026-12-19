@@ -283,7 +283,9 @@ def test_stop_ends_the_task_and_the_rest_of_the_reply():
 
 def test_hands_of_the_user_come_first():
     busy_until = time.monotonic() + 0.4
-    brain = make(["press Escape", 'done "ok"'], idle=lambda: 0.0 if time.monotonic() < busy_until else 99.0)
+    idle = lambda: 0.0 if time.monotonic() < busy_until else 99.0
+    brain = make(["press Escape", 'done "ok"'], idle=idle)
+    brain.hands_off = idle
     asyncio.run(run_job(brain, Words("x")))
     assert brain.executor.last_action[0] >= busy_until
 

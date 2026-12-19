@@ -129,7 +129,7 @@ NAME_WAITS_S = 8.0  # "Hey Claude." and then a pause: the next sentence is for S
 STOP = re.compile(r"^\W*(?:please\s+)?(?:stop|cancel|never\s?mind|abort)(?:\s+(?:that|it|now|please))*\W*$", re.I)
 # Orders inside a dictation. "A new line of shoes" is text, "New line." is an order.
 SPOKEN = re.compile(r"(?:^|(?<=[.,!?;:])\s*|(?<!\ba)(?<!\bthe)(?<!\bthis)(?<!\bour)(?<!\byour)(?<!\bmy)\s+)\b((?i:new line|new paragraph|scratch that|(?:stop|end) (?:the )?(?:dictation|dictating)))\b(?=\s*(?:[.,!?;]|$|[A-Z]))[.,!?;]*\s*")
-QUIET_S = 0.12  # a screen with no real change for this long is still
+QUIET_S = 0.10  # a screen with no real change for this long is still
 
 
 # Teaches the speech model the name. No real command here: with very little
@@ -1169,9 +1169,9 @@ async def settle(video, limit_s: float, should_stop=lambda: False, since: tuple[
     still = video.still(began) if hasattr(video, "still") else None  # a film that plays already is no reaction
     while time.monotonic() - now < limit_s and not should_stop():
         waited, changed = time.monotonic() - ended, still.last() if still is not None else video.changed_at
-        if waited >= (quiet if changed > began else 0.6) and (time.monotonic() - changed if still is not None else video.quiet_for()) >= quiet:
+        if waited >= (quiet if changed > began else 0.25) and (time.monotonic() - changed if still is not None else video.quiet_for()) >= quiet:
             return
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.004)
 
 
 def window_list(found: list[dict], frame) -> str:
@@ -1252,7 +1252,7 @@ class SkyBrain(Brain):
 
     async def _settle(self) -> None:
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            await settle(self.video, 1.2, lambda: self.killswitch.stopped, self.executor.last_action)
+            await settle(self.video, 0.7, lambda: self.killswitch.stopped, self.executor.last_action)
 
 
 def unsplit(steps: list[Instant], rest: str) -> str:
