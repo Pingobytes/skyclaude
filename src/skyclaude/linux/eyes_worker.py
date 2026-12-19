@@ -22,12 +22,12 @@ os.environ["OMP_THREAD_LIMIT"] = "1"  # our own threads are faster than Tesserac
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-READERS = 4
+READERS = min(8, max(4, (os.cpu_count() or 4) // 2))
 BAND = 260  # pixel rows for one reader
-SETTLE_S = 0.3  # a window that closes can flicker this long
+SETTLE_S = 0.15  # a window that closes can flicker this long
 RETRY_S = 0.6  # the text is still there this long after a hit: say it again
 RETRIES = 3
-QUIET_S = 0.25  # nothing moved this long: read once more, in case the first look missed it
+QUIET_S = 0.12  # nothing moved this long: read once more, in case the first look missed it
 TOGETHER_S = 0.5  # parts that appear within this time are one thing
 ZOOM_AREA = 900_000  # pixels; a larger change is read only once
 LOOKALIKE = str.maketrans({"|": "l", "1": "l", "i": "l", "0": "o", "’": "'", "…": " "})
@@ -99,8 +99,8 @@ class TesseractReader:
             gray = 255 - gray
         if zoom > 1:
             gray = cv2.resize(gray, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
-        data = np.ascontiguousarray(gray).tobytes()
-        self.lib.TessBaseAPISetImage(self.api, data, gray.shape[1], gray.shape[0], 1, gray.shape[1])
+        arr = np.ascontiguousarray(gray)
+        self.lib.TessBaseAPISetImage(self.api, arr.ctypes.data_as(C.c_char_p), arr.shape[1], arr.shape[0], 1, arr.shape[1])
         self.lib.TessBaseAPISetSourceResolution(self.api, 96)
         p = self.lib.TessBaseAPIGetTsvText(self.api, 0)
         text = C.string_at(p).decode("utf-8", "replace") if p else ""

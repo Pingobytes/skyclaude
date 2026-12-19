@@ -72,7 +72,8 @@ when X Y W H change click X2 Y2     (a local loop watches region X Y W H, at the
 when X Y W H #rrggbb click X2 Y2    (the same, the moment the region has that color)
 chase X Y W H #rrggbb [MS]          (a local loop keeps clicking the moving thing of that color in region X Y W H)
 system WHAT VALUE                   (at once, without a click: volume up|down|0-100, sound on|off, microphone on|off, brightness up|down|1-100, media play|pause|next|previous|forward SECONDS|back SECONDS, theme dark|light, nightlight on|off, screenshot screen|window, desktop, lock, playing, newfolder|newfile desktop|documents|downloads "name", remind SECONDS "text")
-window ACTION "App"                 (focus, close, minimize, maximize, restore, fullscreen, left, right, top-left, top-right, bottom-left, bottom-right, other-screen; without "App": the active window)
+window ACTION "App"                 (focus, close, minimize, maximize, restore, fullscreen, left, right, top-left, top-right, bottom-left, bottom-right, other-screen; "App" matches app names or window titles; without "App": the active window)
+- Open windows lists each window's title and monitor direction ("on left screen", "on right screen"); use window ACTION "Title" directly instead of guessing coordinates.
 - open "App" goes to its open window if there is one. The context lists the open windows; use the right one and do not start a second copy.
 - Take the short way: open "https://site/path?query" goes straight to a page or a search result. Use an app's own export, sort, find or shortcut before many single clicks.
 - The context can list earlier requests. Words like "it", "bigger", "a little more", "no, the other one" or "undo" refer to them.

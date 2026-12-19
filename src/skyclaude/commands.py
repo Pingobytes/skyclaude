@@ -54,7 +54,7 @@ WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other
                 "top-left", "top-right", "bottom-left", "bottom-right"}
 SYSTEM = {  # what -> allowed values
     "volume": r"up|down|\d{1,3}", "sound": "on|off", "microphone": "on|off", "brightness": r"up|down|\d{1,3}",
-    "media": r"play|pause|next|previous|(?:forward|back)(?: \d{1,5})?", "theme": "dark|light", "nightlight": "on|off",
+    "media": r"play|pause|toggle|next|previous|(?:forward|back)(?: \d{1,5})?", "theme": "dark|light", "nightlight": "on|off",
     "screenshot": "screen|window", "desktop": "now", "lock": "now", "remind": r'\d{1,5} "[^"]{1,200}"',
     "playing": "now", **dict.fromkeys(("newfolder", "newfile"), r'(?:desktop|documents|downloads) "[^"./\\][^"/\\]{0,80}"'),
 }

@@ -46,7 +46,7 @@ def volume(value: str) -> None:
     amount = {"up": "8%+", "down": "8%-"}.get(value) or f"{min(100, int(value))}%"
     _run("wpctl", "set-volume", "-l", "1.0", SINK, amount)
     if value != "down":
-        _run("wpctl", "set-mute", SINK, "0")
+        _run("wpctl", "set-mute", SINK, "0", wait=False)
 
 
 def sound(value: str) -> None:
@@ -121,7 +121,7 @@ def media(value: str, seconds: int = 0) -> None:
         if value in {"forward", "back"}:
             _dbus(n, "/org/mpris/MediaPlayer2", PLAYER, "Seek", "x", ((seconds or 10) * (1_000_000 if value == "forward" else -1_000_000),))
         else:
-            _dbus(n, "/org/mpris/MediaPlayer2", PLAYER, {"next": "Next", "previous": "Previous", "play": "Play", "pause": "Pause"}[value])
+            _dbus(n, "/org/mpris/MediaPlayer2", PLAYER, {"next": "Next", "previous": "Previous", "play": "Play", "pause": "Pause", "toggle": "PlayPause"}[value])
 
 
 def theme(value: str) -> None:
@@ -136,8 +136,14 @@ def nightlight(value: str) -> None:
         _dbus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", ("Toggle Night Color",))
 
 
+_PICTURES_DIR: str | None = None
+
+
 def screenshot(value: str) -> str:
-    folder = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, check=False).stdout.strip() or str(Path.home())
+    global _PICTURES_DIR
+    if _PICTURES_DIR is None:
+        _PICTURES_DIR = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, check=False).stdout.strip() or str(Path.home())
+    folder = _PICTURES_DIR
     path = Path(folder) / "Screenshots" / time.strftime("Screenshot_%Y%m%d_%H%M%S.png")
     path.parent.mkdir(parents=True, exist_ok=True)
     _run("spectacle", "-b", "-n", "-a" if value == "window" else "-f", "-o", str(path), wait=False)
