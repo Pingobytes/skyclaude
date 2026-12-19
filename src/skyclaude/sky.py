@@ -1501,11 +1501,11 @@ class Listener:
     """Voice. Instant steps run while you still talk, and Claude starts to
     plan in the first short pause; its commands wait until you are done."""
 
-    PARTIAL_S = 0.2
+    PARTIAL_S = 0.1
     detector = None  # audio/speech.py; without it, loudness decides
-    LISTEN_MS = 64  # so much silence, and the words are recognized
-    PAUSE_MS = 128  # so much silence, and the words count
-    HANGOVER_MS = 320  # end of utterance silence (down from 500 ms so commands finish faster)
+    LISTEN_MS = 32  # so much silence, and the words are recognized
+    PAUSE_MS = 64  # so much silence, and the words count
+    HANGOVER_MS = 192  # end of utterance silence (down from 320 ms so commands finish faster)
     ACTION_START = re.compile(
         r"\b(?:open|show|draw|circle|highlight|annotate|point|where|how|which|minimize|maximize|restore|put|move|go|find|"
         r"search|check|click|tap|press|type|scroll|set|turn|switch|make|tell|close|play|pause|watch|remind|create|copy|"
@@ -1516,7 +1516,7 @@ class Listener:
         r"is|are|was|were|be|can|could|would|should|will|want|need|please|about|into|onto|then)\W*$", re.I,
     )
     QUICK = re.compile(r"system (?:volume|brightness|sound|media) |scroll |press (?:ctrl\+[=0-]|ctrl\+tab|page(?:up|down)|(?:up|down|left|right)\b)|number \d|again|tab \d|stop scrolling|faster|slower")  # harmless, and easy to correct: no wait
-    CLOSE_MS = 350
+    CLOSE_MS = 220
     UNDO = {"system sound off": "system sound on", "system sound on": "system sound off", "system microphone off": "system microphone on"}
     PILES = re.compile(r"scroll |press |again|tab \d|number \d|stop scrolling|faster|slower|type |system (?:volume|brightness) (?:up|down)")  # once more is too much
     FINAL = re.compile(r"window close|press ctrl\+w$|press return|system lock|type |scratch|bluetooth|mic off|timers off|system (?:remind|newfolder|newfile)")  # a breath in the sentence must not do this

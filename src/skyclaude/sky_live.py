@@ -78,8 +78,8 @@ ASKS = re.compile(r"\b(?:can|could|would) you\b|\bplease\b|\bi (?:want|need|woul
                   r"click|press|tap|make|turn|set|put|change|switch|close|start|stop|find|search|look|play|pause|write|type|scroll|select|add|remove|"
                   r"create|move|enable|disable|take|get|give|bring|let'?s|do|save|zoom|mute|increase|decrease|lower|raise)\b", re.I)
 ADVERTS = re.compile(r"\b(?:newsletters?|marketing|adverts?|advertising|promotion\w*|special offers)\b", re.I)  # to switch these off harms nobody
-MAX_IMAGES = 24  # keep context compact so Claude answers quickly instead of bloating to 100k+ tokens
-ROTATE_IDLE_IMAGES = 14  # swap to the warm spare between tasks
+MAX_IMAGES = 12  # keep context compact so Claude answers quickly instead of bloating to 50k-100k+ tokens
+ROTATE_IDLE_IMAGES = 6  # swap to the warm spare between tasks
 ACT_NOW_VERBS = {"show", "inspect", "say", "note", "watch", "expect", "whenever", "open", "scroll", "move", "settle"}
 HOLDS_BACK = re.compile(r"\b(?:don'?t|do not|never|not|stop|cancel|wait|unless|except|instead|before|actually|scratch)\b", re.I)
 STRIP = 3  # pictures in the film strip
@@ -607,7 +607,7 @@ class LiveBrain(SkyBrain):
             if self.session.history or self.confirmed or self.task:
                 self.feedback.insert(0, "New conversation. Before this: " + " || ".join(self.session.history)
                                      + (f" || now: {self.task!r}, so far: " + "; ".join(self.confirmed[-12:]) if self.state != "idle" else ""))
-        if self.spare is None and self.talk.images >= MAX_IMAGES * 0.5:
+        if self.spare is None and self.talk.images >= 4:
             self.spare = await self.talker.converse(self.system)  # ready before it is needed
         return self.talk
 
@@ -625,17 +625,20 @@ class LiveBrain(SkyBrain):
                 nothing = self._nothing_opened()
                 if nothing:
                     self.feedback.append(nothing)
-                d, (px, py) = frame.display, await asyncio.to_thread(kwin.pointer)
+                d, (px, py), win_list = frame.display, *(await asyncio.gather(
+                    asyncio.to_thread(kwin.pointer),
+                    asyncio.to_thread(kwin.windows),
+                ))
                 if d is not None:
                     lines.append(f"The pointer is at {round((px - d.x) * frame.width / d.width_pt)} "
                                  f"{round((py - d.y) * frame.height / d.height_pt)} (not drawn in the picture).")
-                now = window_list(await asyncio.to_thread(kwin.windows), frame)
+                now = window_list(win_list, frame)
                 if now != self.windows:
                     self.windows = now
                     lines.append(now)
                 if self.names is not None:
                     if self._reading is not None and not self._reading.done():
-                        await asyncio.wait([self._reading], timeout=0.25 if self.state == "idle" else 0.08)  # a new page wakes up at the first question
+                        await asyncio.wait([self._reading], timeout=0.05 if self.state == "idle" else 0.03)  # never stall Claude for 250 ms waiting on AT-SPI
                     # Never wait longer. A list from before the last action is wrong: a switch that is on now would stand there as off.
                     if self._current_names():
                         if note := self._no_effect():
@@ -780,7 +783,7 @@ class LiveBrain(SkyBrain):
                     assessments.append(assessment)
                 if cmd.verb in MUTATING:
                     if not acted and self.base is None and self._reading is not None:  # the names came a little late
-                        await asyncio.wait([self._reading], timeout=0.2)
+                        await asyncio.wait([self._reading], timeout=0.05)
                         self.base = getattr(self.names, "seen", None) if self._current_names() else None
                     acted += 1
                 step, n, view = self._step(cmd, frame), len(self.confirmed), self.base
