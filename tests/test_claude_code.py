@@ -76,7 +76,7 @@ def test_haiku_goes_on_if_claude_code_does_not_know_the_quick_setting(tmp_path):
     script = tmp_path / ("claude.py" if sys.platform == "win32" else "claude")
     text = script.read_text().replace("init, result =", "import os\nquick = 'CLAUDE_CODE_EXTRA_BODY' in os.environ\ninit, result =")
     script.write_text(text.replace("msg = json", "if quick:\n    result = {'type': 'result', 'is_error': True, 'result': 'API Error: 400 thinking is not known'}\nmsg = json"))
-    assert q.extra_env and not p.extra_env
+    assert q.extra_env and p.extra_env and not ClaudeCodeProvider("opus", p.binary).extra_env
 
     async def go():
         talk = await q.converse("S")

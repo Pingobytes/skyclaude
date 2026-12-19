@@ -26,11 +26,11 @@ KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BAS
 PLAN_SOURCES = {None, "none", "oauth"}  # anything else is a billed API key
 REPLY_TIMEOUT_S = 60.0
 LINE_LIMIT = 16 * 1024 * 1024
-# Haiku thinks before 4 of 5 answers, unseen. For the safety check that costs up to 2 s and makes
-# it no better (120 checks: none missed, fewer needless questions without it). Sonnet almost never
-# does it with our instructions, so it stays as it is. CLAUDE_CODE_EXTRA_BODY is a setting of Claude
-# Code; the empty list removes a field that the API accepts only with thinking.
-AT_ONCE = {"haiku", "claude-haiku-5-5"}
+# Haiku and Sonnet both think silently on complex/image turns, which added 1-4 s of dead wait
+# (measured with real desktop screenshot: Sonnet dropped 224 -> 17 output tokens, 1776 -> 772 ms TTFT).
+# CLAUDE_CODE_EXTRA_BODY is a setting of Claude Code; the empty edits list removes a field the API
+# accepts only with thinking. NotAccepted falls back automatically if a model or CLI rejects it.
+AT_ONCE = {"haiku", "claude-haiku-5-5", "sonnet", "claude-sonnet-4-6", "claude-sonnet-5-5"}
 
 
 class NotAccepted(ProviderError):
@@ -39,7 +39,8 @@ class NotAccepted(ProviderError):
 
 def at_once(model: str) -> dict[str, str]:
     body = {"thinking": {"type": "disabled"}, "context_management": {"edits": []}}
-    return {"CLAUDE_CODE_EXTRA_BODY": json.dumps(body)} if model in AT_ONCE else {}
+    fast = model in AT_ONCE or model.startswith(("haiku", "sonnet", "claude-haiku-", "claude-sonnet-"))
+    return {"CLAUDE_CODE_EXTRA_BODY": json.dumps(body)} if fast else {}
 
 
 def command(binary: str, model: str, system: str) -> list[str]:

@@ -91,7 +91,8 @@ window ACTION "App"                 (focus, close, minimize, maximize, restore, 
 - Compare what is chosen on the page now (list, account, folder, date, tab) with the request. If it is another one, choose the right one and go on with the next steps in the same reply. Do not begin with settle if the page is there.
 - "Already done" lists steps that ran before you were asked. Do not repeat them.
 """.replace("SETTINGS_APP", SETTINGS_APP)
-SHOW_PROMPT = """show X Y W H "Click here to ..."     (a big arrow points at that region for the user; when the user asks how or where, show the next step and do not click it yourself)
+SHOW_PROMPT = """show X Y W H [box|ring|arrow] [COLOR] [SECONDSs] "text"   (draw a persistent click-through annotation with bigarrow; colors: red, orange, yellow, green, teal, blue, purple, pink; default box, 60 s. Multiple show lines stay up together! Use this whenever the user asks where, how, which button, where should I put this, circle, highlight, point to, or annotate — never drag the mouse to draw circles. Clicks do not dismiss it)
+show clear                                                (remove all SkyClaude annotations currently on screen)
 """
 KEEP_PROMPT = '''keep "Click the blue square" SECONDS at X Y   (this computer clicks each thing that looks like the one at X Y now, 5 times a second or more, also when the next one comes at another place; you need 1 s for each. For targets, game pieces and shapes of one plain color. X Y: the middle of one example, on its own color. It stops by itself when nothing is left)
 '''
@@ -810,20 +811,60 @@ class SkyExecutor(Executor):
         if not await asyncio.to_thread(kwin.window_action, window["id"], cmd.args["action"]):
             raise RuntimeError("the window is gone")
 
+    _show_session = f"skyclaude-{os.getpid()}"
+    _show_used = False
+
+    def _clear_show(self) -> None:
+        tool = shutil.which("bigarrow")
+        if tool is None or not self._show_used:
+            return
+        self._show_used = False
+        subprocess.run([tool, "clear", "--session", self._show_session],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+
     async def _show(self, cmd: Command, frame) -> None:
         tool = shutil.which("bigarrow")
         if tool is None:
             raise RuntimeError("bigarrow is not installed")
         if not self.live:
             return
+        if cmd.args.get("clear"):
+            await asyncio.to_thread(self._clear_show)
+            return
         x, y, w, h = cmd.args["box"]
         m = Mapping.for_frame(frame)
         (gx, gy), (ex, ey) = m.to_global(x, y), m.to_global(x + w, y + h)
+        gw, gh = max(1, ex - gx), max(1, ey - gy)
+        cx, cy = gx + gw / 2, gy + gh / 2
         text = cmd.args["text"].replace("{{", "{").replace("}}", "}")
-        await asyncio.to_thread(subprocess.run, [
-            tool, "point", f"--rect={gx:.0f},{gy:.0f},{max(1, ex - gx):.0f},{max(1, ey - gy):.0f}", f"--text={text}",
-            "--no-raise", "--detach", "--duration=10", "--until-any-click"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)
+        style = cmd.args.get("style") or "box"
+        color = cmd.args.get("color") or ""
+        duration = int(cmd.args.get("duration") or 60)
+        argv = [
+            tool, "start", f"--rect={gx:.0f},{gy:.0f},{gw:.0f},{gh:.0f}",
+            f"--style={style}", f"--text={text}",
+            "--no-raise", "--detach", f"--duration={duration}",
+        ]
+        if color:
+            argv.append(f"--color={color}")
+        # Scope annotation to the window under it so switching apps hides it automatically.
+        try:
+            wins = await asyncio.to_thread(kwin.windows)
+            under = next(
+                (win for win in wins if not win.get("minimized")
+                 and win["x"] <= cx < win["x"] + win["w"]
+                 and win["y"] <= cy < win["y"] + win["h"]
+                 and not str(win.get("app", "")).lower().startswith("skyclaude")),
+                None,
+            )
+            if under and under.get("app"):
+                argv.append(f"--app={under['app']}")
+        except Exception:
+            pass
+        env = dict(os.environ, BIGARROW_SESSION=self._show_session, BIGARROW_OWNER_PID=str(os.getpid()))
+        await asyncio.to_thread(subprocess.run, argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=5, check=True)
+        self._show_used = True
 
     async def _chase(self, cmd: Command, frame) -> None:
         a = cmd.args
@@ -1441,6 +1482,8 @@ class Session:
             SkyExecutor.quick.stop()
         if SkyExecutor.fast is not None:
             SkyExecutor.fast.stop()
+        if hasattr(self, "executor") and getattr(self.executor, "_show_used", False):
+            await asyncio.to_thread(self.executor._clear_show)
         await aclose_all()
         for x in (self.tele, self.tasks):
             if x is not None:
@@ -1455,6 +1498,16 @@ class Listener:
     detector = None  # audio/speech.py; without it, loudness decides
     LISTEN_MS = 64  # so much silence, and the words are recognized
     PAUSE_MS = 128  # so much silence, and the words count
+    HANGOVER_MS = 320  # end of utterance silence (down from 500 ms so commands finish faster)
+    ACTION_START = re.compile(
+        r"\b(?:open|show|draw|circle|highlight|annotate|point|where|how|which|minimize|maximize|restore|put|move|go|find|"
+        r"search|check|click|tap|press|type|scroll|set|turn|switch|make|tell|close|play|pause|watch|remind|create|copy|"
+        r"paste|resize|zoom|mute|unmute|screenshot|export|save|send|read|explain|look)\b", re.I,
+    )
+    DANGLING_END = re.compile(
+        r"\b(?:um+|uh+|er+m?|hm+|and|or|but|so|to|in|on|at|of|for|with|from|like|just|the|a|an|my|your|our|their|"
+        r"is|are|was|were|be|can|could|would|should|will|want|need|please|about|into|onto|then)\W*$", re.I,
+    )
     QUICK = re.compile(r"system (?:volume|brightness|sound|media) |scroll |press (?:ctrl\+[=0-]|ctrl\+tab|page(?:up|down)|(?:up|down|left|right)\b)|number \d|again|tab \d|stop scrolling|faster|slower")  # harmless, and easy to correct: no wait
     CLOSE_MS = 350
     UNDO = {"system sound off": "system sound on", "system sound on": "system sound off", "system microphone off": "system microphone on"}
@@ -1680,6 +1733,12 @@ class Listener:
                 known = pause, text
                 need = self.silence(text)
                 self.look_ahead(text)
+                # Start Claude right away during the pause instead of sleeping for PAUSE_MS first.
+                body = self.addressed(text)
+                if body and not self.dictating and (f := self.s.ring.newest()) is not None:
+                    _, early_rest = self.s.lane.split(body, (f.width, f.height), partial=True)
+                    if early_rest and len(early_rest.split()) >= 2 and self.ACTION_START.search(early_rest) and not self.DANGLING_END.search(early_rest):
+                        self.speculate(early_rest)
                 while paused and pause == pauses and vad._active and vad._silent_ms < need:
                     await asyncio.sleep(0.004)
                 if not paused or pause != pauses:
@@ -1688,8 +1747,17 @@ class Listener:
                     return await self.write(text)
             # A whole sentence and then silence: no need to wait for the end of the pause.
             rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."), silent=bool(pause))
-            if pause and rest and len(rest.split()) >= 2:
-                self.speculate(rest)
+            if rest and len(rest.split()) >= 2:
+                if pause:
+                    self.speculate(rest)
+                elif (
+                    len(rest.split()) >= 4
+                    and not text.rstrip().endswith("...")
+                    and self.ACTION_START.search(rest)
+                    and not self.DANGLING_END.search(rest)
+                    and (not self.planned or len(rest.split()) >= len(self.planned.split()) + 3)
+                ):
+                    self.speculate(rest)
 
         async def safe(job) -> None:
             """One request that fails must not end the listening."""
@@ -1699,7 +1767,10 @@ class Listener:
                 self.s.out(f"error: {type(exc).__name__}: {str(exc)[:160]}")
 
         async for pcm, rate in chunks:
-            vad = vad or EnergyVAD(rate=rate)
+            if vad is None:
+                vad = EnergyVAD(rate=rate)
+                if hasattr(vad, "hangover_ms"):
+                    vad.hangover_ms = self.HANGOVER_MS
             if (quick := getattr(self.s, "quick", None)) is not None and quick.heard(pcm, rate):
                 vad.drop()  # you hold a quick write key: these words are text, not a request
                 continue
@@ -1731,7 +1802,9 @@ class Listener:
                 elif ev.kind == "speech":
                     if vad._silent_ms == 0 and paused:
                         paused = False
-                        self.withdraw()  # still talking
+                        # Keep an in-flight speculative look alive until new words actually differ (speculate() handles withdrawal).
+                        if not self.planned:
+                            self.withdraw()
                     free = busy is None or busy.done()
                     if free and now - checked >= 0.3:
                         checked = now

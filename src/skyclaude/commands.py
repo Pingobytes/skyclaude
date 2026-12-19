@@ -34,7 +34,8 @@ VERBS = {
 #   when X Y W H change|#rrggbb click X2 Y2 [MS]     click at video speed
 #   chase X Y W H #rrggbb [MS]         keep clicking the moving thing of that color
 #   window ACTION ["App"]              focus, minimize, maximize, left, ...
-#   show X Y W H "text"                point at something for the user
+#   show X Y W H [arrow|ring|box] [COLOR] [SECONDSs] "text"   point at/highlight something for the user (stays up, click-through)
+#   show clear                                                remove SkyClaude's screen annotations
 #   whenever "text|other text" [with "text"] click|press KEY|say "text"   a local reader reacts when the text appears
 #   tap "text" ["text" ...]            click the button with this text, then the next one as soon as it is there
 #   system WHAT VALUE                  volume, media, brightness, theme, screenshot, ... without a click
@@ -45,6 +46,10 @@ VERBS = {
 #   watch "text"                       live mode: nothing to do until the screen changes
 #   expect "SITUATION" press "MEANING"|nothing|ask   a small local model recognises the situation and presses the button that means this
 SKY_VERBS = {"expect", "open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick", "keep"}
+SHOW_STYLES = {"arrow", "ring", "box"}
+SHOW_COLORS = {"red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "black", "white"}
+MAX_SHOW_S = 300
+DEFAULT_SHOW_S = 60
 WINDOW_WORDS = {"focus", "minimize", "maximize", "restore", "fullscreen", "other-screen", "close", "left", "right", "top", "bottom",
                 "top-left", "top-right", "bottom-left", "bottom-right"}
 SYSTEM = {  # what -> allowed values
@@ -247,14 +252,32 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad("choose: outside screenshot")
         return Command("choose", {"x": int(m[1]), "y": int(m[2]), "text": m[3]}, raw, index)
     if verb == "show":
-        m = re.fullmatch(r"(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)\s+(\S.*)", rest)
+        if rest.strip().lower() in {"clear", "stop"}:
+            return Command("show", {"clear": True}, raw, index)
+        m = re.fullmatch(r"(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)\s+(.+)", rest)
         if not m:
-            return None if raw[:1].isupper() else bad('use: show X Y W H "text"')
+            return None if raw[:1].isupper() else bad('use: show X Y W H [arrow|ring|box] [color] [SECONDSs] "text" | show clear')
         x, y, w, h = (int(m.group(i)) for i in range(1, 5))
-        text = _unquote(m.group(5))
+        tail = m.group(5).strip()
+        style, color, duration = "box", "", DEFAULT_SHOW_S
+        # Consume optional style / color / duration tokens before the quoted sign text.
+        while True:
+            opt = re.match(r"([a-zA-Z0-9#]+)\s+(.+)", tail)
+            if not opt or tail[0] in {'"', "'"}:
+                break
+            tok, after = opt.group(1).lower(), opt.group(2).strip()
+            if tok in SHOW_STYLES:
+                style, tail = tok, after
+            elif tok in SHOW_COLORS or re.fullmatch(r"#(?:[0-9a-f]{3}|[0-9a-f]{6})", tok):
+                color, tail = tok, after
+            elif dm := re.fullmatch(r"(\d{1,3})s?", tok):
+                duration, tail = min(max(int(dm.group(1)), 5), MAX_SHOW_S), after
+            else:
+                break
+        text = _unquote(tail)
         if w < 1 or h < 1 or not in_bounds(x, y) or not (0 < len(text) <= MAX_POINT_CHARS and text.isprintable()):
             return bad("show: outside screenshot, or text too long")
-        return Command("show", {"box": (x, y, w, h), "text": text}, raw, index)
+        return Command("show", {"box": (x, y, w, h), "text": text, "style": style, "color": color, "duration": duration}, raw, index)
     if verb == "chase":
         m = re.fullmatch(r"(\d+) (\d+) (\d+) (\d+) #([0-9a-f]{6})(?: (\d+))?", " ".join(rest.lower().split()))
         if not m:

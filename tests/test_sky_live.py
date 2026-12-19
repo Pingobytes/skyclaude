@@ -501,3 +501,68 @@ def test_speculate_ignores_punctuation_only_diff():
 
     assert Listener._same_words("minimize the video right now", "Minimize the video, right now?")
     assert not Listener._same_words("minimize the video", "close the video")
+
+
+def test_show_command_supports_styles_colors_duration_and_clear():
+    from skyclaude.commands import parse_line
+
+    c = parse_line('show 10 20 100 50 "Click here"')
+    assert c.verb == "show" and c.args == {"box": (10, 20, 100, 50), "text": "Click here", "style": "box", "color": "", "duration": 60}
+    c2 = parse_line('show 10 20 100 50 ring red 30s "Put feature here"')
+    assert c2.args == {"box": (10, 20, 100, 50), "text": "Put feature here", "style": "ring", "color": "red", "duration": 30}
+    c3 = parse_line('show 10 20 100 50 arrow #00ff00 "Option 2"')
+    assert c3.args == {"box": (10, 20, 100, 50), "text": "Option 2", "style": "arrow", "color": "#00ff00", "duration": 60}
+    assert parse_line("show clear").args == {"clear": True}
+
+
+def test_show_executor_uses_bigarrow_start_and_clear(monkeypatch):
+    from skyclaude.commands import Command
+    from skyclaude.sky import SkyExecutor
+
+    calls = []
+    monkeypatch.setattr("skyclaude.sky.shutil.which", lambda name: "/usr/bin/bigarrow" if name == "bigarrow" else None)
+    monkeypatch.setattr("skyclaude.sky.subprocess.run", lambda argv, **kw: calls.append((argv, kw.get("env", {}))))
+    monkeypatch.setattr("skyclaude.sky.kwin.windows", lambda: [{"app": "google-chrome", "x": 0, "y": 0, "w": 1280, "h": 720, "minimized": False}])
+    ex = SkyExecutor(None, SimpleNamespace(now=lambda: 0.0), SimpleNamespace(stopped=False), True, None, None)
+    frame = Frame(jpeg=jpeg(), width=1280, height=720, t=0.0, display=SimpleNamespace(display_id=1, x=0, y=0, width_pt=1280, height_pt=720))
+    asyncio.run(ex._show(Command("show", {"box": (10, 20, 100, 50), "text": "Put {{bad}} here", "style": "ring", "color": "blue", "duration": 45}, "show"), frame))
+    argv, env = calls[0]
+    assert argv[:2] == ["/usr/bin/bigarrow", "start"]
+    assert "--style=ring" in argv and "--color=blue" in argv and "--duration=45" in argv and "--app=google-chrome" in argv
+    assert "--until-any-click" not in argv and "--text=Put {bad} here" in argv
+    assert env.get("BIGARROW_SESSION") == ex._show_session and env.get("BIGARROW_OWNER_PID")
+    asyncio.run(ex._show(Command("show", {"clear": True}, "show clear"), frame))
+    assert calls[1][0] == ["/usr/bin/bigarrow", "clear", "--session", ex._show_session]
+
+
+def test_act_while_speaking_allows_safe_commands_and_holds_mutating():
+    from skyclaude.commands import Command
+
+    brain = make([])
+    frame = brain.ring.newest()
+    hold = asyncio.Event()
+    brain.current = Words("show me where to put this feature", hold=hold)
+    assert asyncio.run(brain._may_run(Command("show", {"box": (1, 1, 10, 10), "text": "here"}, "show"), frame, first=True)) == ""
+    assert asyncio.run(brain._may_run(Command("open", {"text": "Google Chrome"}, 'open "Google Chrome"'), frame, first=True)) == ""
+    assert asyncio.run(brain._may_run(Command("window", {"action": "minimize", "app": "YouTube"}, 'window minimize "YouTube"'), frame, first=True)) == ""
+    # Destructive or negated requests must still wait for hold.
+    async def wait_and_check(w, cmd):
+        brain.current = w
+        task = asyncio.create_task(brain._may_run(cmd, frame, first=True))
+        await asyncio.sleep(0.03)
+        blocked = not task.done()
+        w.hold.set()
+        await task
+        return blocked
+
+    assert asyncio.run(wait_and_check(Words("click the button", hold=asyncio.Event()), Command("click", {"x": 10, "y": 10, "button": "left"}, "click 10 10")))
+    assert asyncio.run(wait_and_check(Words("don't open Chrome", hold=asyncio.Event()), Command("open", {"text": "Chrome"}, 'open "Chrome"')))
+    assert asyncio.run(wait_and_check(Words("close this window", hold=asyncio.Event()), Command("window", {"action": "close", "app": ""}, "window close")))
+
+
+def test_sonnet_disables_thinking_in_at_once():
+    from skyclaude.providers.claude_code import at_once
+
+    assert "CLAUDE_CODE_EXTRA_BODY" in at_once("sonnet")
+    assert "CLAUDE_CODE_EXTRA_BODY" in at_once("haiku")
+    assert "CLAUDE_CODE_EXTRA_BODY" in at_once("claude-sonnet-4-6")
