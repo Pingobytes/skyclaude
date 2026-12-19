@@ -8,6 +8,7 @@ from __future__ import annotations
 import glob
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -131,7 +132,7 @@ class UInputBackend:
         self.mouse.close()
         self.keyboard.close()
 
-    def _move(self, x: float, y: float, pause: float = 0.008) -> None:
+    def _move(self, x: float, y: float, pause: float = 0.002) -> None:
         e = self.e
         px = min(max(int(x - self.x0), 0), self.w - 1)
         py = min(max(int(y - self.y0), 0), self.h - 1)
@@ -141,12 +142,13 @@ class UInputBackend:
             self.mouse.write(e.EV_ABS, e.ABS_X, ax)
             self.mouse.write(e.EV_ABS, e.ABS_Y, ay)
             self.mouse.syn()
-        time.sleep(pause)
+        if pause > 0:
+            time.sleep(pause)
 
     def _key(self, name: str, down: bool) -> None:
         self.keyboard.write(self.e.EV_KEY, self.e.ecodes[key_name(name)], int(down))
         self.keyboard.syn()
-        time.sleep(0.002)
+        time.sleep(0.001)
 
     def _tap(self, name: str, shift: bool = False) -> None:
         if shift:
@@ -185,20 +187,25 @@ class UInputBackend:
                     last[ch] = time.monotonic()
                 self._tap(name, shift != (caps and ch.isalpha()))
 
+    def _restore_clipboard_later(self, saved: tuple[str, bytes] | None, delay: float = 0.18) -> None:
+        """Restore the previous clipboard in the background so paste returns immediately."""
+        def _run() -> None:
+            time.sleep(delay)
+            if saved is None:
+                _clipboard("wl-copy", "--clear")
+            else:
+                _clipboard("wl-copy", "--type", saved[0], data=saved[1])
+        threading.Thread(target=_run, daemon=True).start()
+
     def _paste(self, text: str) -> None:
         """Characters a US-style layout cannot type. Puts the old clipboard back."""
         saved = _read_clipboard()
         _clipboard("wl-copy", data=text.encode())
-        time.sleep(0.08)
+        time.sleep(0.025)
         self._key("control", True)
         self._tap("v")
         self._key("control", False)
-        time.sleep(0.25)  # let the app read the clipboard before it changes back
-        if saved is None:
-            _clipboard("wl-copy", "--clear")
-        else:
-            mime, data = saved
-            _clipboard("wl-copy", "--type", mime, data=data)
+        self._restore_clipboard_later(saved)
 
     def paste_text(self, text: str) -> None:
         """Quick write: the whole text in one Ctrl+V, so that a new line never presses Enter."""
@@ -218,8 +225,9 @@ class UInputBackend:
         self._key("control", True)
         self._tap("v")
         self._key("control", False)
-        time.sleep(0.25)  # let the app read the clipboard before it changes back
-        self.unstage()
+        if self._staged is not None:
+            saved, self._staged = self._staged[0], None
+            self._restore_clipboard_later(saved)
 
     def unstage(self) -> None:
         if self._staged is None:
@@ -271,13 +279,13 @@ class UInputBackend:
         return pressed
 
     def click_at(self, x: float, y: float, pause: float = 0.002) -> None:
-        """One fast left click: about 12 ms."""
+        """One fast left click: about 6 ms."""
         self._refuse_when_locked()
         self._move(x, y, pause=pause)
         for down in (1, 0):
             self.mouse.write(self.e.EV_KEY, self.buttons["left"], down)
             self.mouse.syn()
-            time.sleep(0.005)
+            time.sleep(0.002)
 
     def move_to(self, x: float, y: float) -> None:
         self._move(x, y, pause=0.0)
@@ -302,7 +310,7 @@ class UInputBackend:
             if ev.kind in {"mouse_down", "mouse_up"}:
                 self.mouse.write(e.EV_KEY, self.buttons[ev.button], int(ev.kind == "mouse_down"))
                 self.mouse.syn()
-                time.sleep(0.03)
+                time.sleep(0.008)
         elif ev.kind in {"key_down", "key_up"}:
             self._key(ev.key, ev.kind == "key_down")  # type: ignore[arg-type]
         elif ev.kind == "unicode":
@@ -313,6 +321,6 @@ class UInputBackend:
                 for _ in range(abs(n)):
                     self.mouse.write(e.EV_REL, code, 1 if n > 0 else -1)
                     self.mouse.syn()
-                    time.sleep(0.015)
+                    time.sleep(0.004)
         else:
             raise ValueError(f"unknown event kind {ev.kind}")

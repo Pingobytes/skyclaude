@@ -619,6 +619,18 @@ class LiveBrain(SkyBrain):
         self.interrupted.clear()
 
     # ---------------------------------------------------------------------- look
+    _sparing: asyncio.Task | None = None
+
+    def _start_spare(self) -> None:
+        if self.spare is not None or (self._sparing is not None and not self._sparing.done()):
+            return
+        async def _spawn() -> None:
+            try:
+                self.spare = await self.talker.converse(self.system)
+            except Exception:
+                pass
+        self._sparing = asyncio.create_task(_spawn())
+
     async def _conversation(self):
         rotate = self.talk is not None and (
             self.talk.images >= MAX_IMAGES
@@ -626,9 +638,11 @@ class LiveBrain(SkyBrain):
             or (self.state == "idle" and self.talk.images >= ROTATE_IDLE_IMAGES and self.spare is not None)
         )
         if rotate:
-            await self.talk.close()
-            self.talk = None
+            old, self.talk = self.talk, None
+            asyncio.create_task(old.close())  # never block the next look waiting for old CLI shutdown
         if self.talk is None:
+            if self.spare is None and self._sparing is not None and not self._sparing.done():
+                await self._sparing
             self.talk, self.spare = self.spare or await self.talker.converse(self.system), None
             if not self.talk.alive:
                 self.talk = await self.talker.converse(self.system)
@@ -637,7 +651,7 @@ class LiveBrain(SkyBrain):
                 self.feedback.insert(0, "New conversation. Before this: " + " || ".join(self.session.history)
                                      + (f" || now: {self.task!r}, so far: " + "; ".join(self.confirmed[-12:]) if self.state != "idle" else ""))
         if self.spare is None and self.talk.images >= 4:
-            self.spare = await self.talker.converse(self.system)  # ready before it is needed
+            self._start_spare()  # warm in background, never blocking this look
         return self.talk
 
     async def _news(self, frame: Frame, ages: str, snap: tuple | None = None) -> str:
@@ -758,16 +772,16 @@ class LiveBrain(SkyBrain):
         self.sent_change = self.video.changed_at
         frame = self.ring.newest()
         history = [f for f in self.ring.latest(64) if f.changed and self.sent_t < f.t < frame.t] if self.state != "idle" else []
-        strip = await asyncio.to_thread(film, history, frame.t)
-        snap = None
-        try:
-            if hasattr(kwin, "snapshot") and (kwin.active_id, kwin.pointer, kwin.windows) == _REAL_KWIN:
-                snap = await asyncio.to_thread(kwin.snapshot)
-                self.active = snap[0]
-            else:
-                self.active = await asyncio.to_thread(kwin.active_id)
-        except Exception:
-            self.active = ""
+        async def _kwin_prep():
+            try:
+                if hasattr(kwin, "snapshot") and (kwin.active_id, kwin.pointer, kwin.windows) == _REAL_KWIN:
+                    return await asyncio.to_thread(kwin.snapshot), None
+                return None, await asyncio.to_thread(kwin.active_id)
+            except Exception:
+                return None, ""
+
+        strip, (snap, active_id) = await asyncio.gather(asyncio.to_thread(film, history, frame.t), _kwin_prep())
+        self.active = snap[0] if snap is not None else active_id
         self.judged = {}
         self.names_since = last[0] if (last := self.executor.last_action) is not None else float("-inf")
         zooms, self.extra_images = self.extra_images, []
