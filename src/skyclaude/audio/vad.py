@@ -29,7 +29,7 @@ class EnergyVAD:
     rate: int = 16000
     margin_db: float = 12.0  # above the noise floor
     min_db: float = -45.0  # absolute floor for speech
-    start_ms: int = 90  # speech needed to open
+    start_ms: int = 64  # speech needed to open (2 audio chunks)
     hangover_ms: int = 500  # silence needed to close
     max_utterance_s: float = 20.0
     noise_db: float = -60.0

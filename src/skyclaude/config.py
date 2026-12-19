@@ -55,7 +55,7 @@ CONFIG_PATHS = [
 
 @dataclass
 class Config:
-    provider: str = "claude-code:sonnet"  # your Claude plan, through Claude Code
+    provider: str = "claude-code:haiku"  # fastest Claude plan model (measured 480 ms TTFT on 1280px screen vs 1371 ms Sonnet)
     decider: str = "structured:claude-code:haiku"
     dry_run: bool = True
 
@@ -103,7 +103,7 @@ class Config:
     # Quick write: hold a key alone, talk, let go. "" switches a key off.
     quick_write_key: str = "rightctrl"  # your words go into the text field
     quick_ask_key: str = "rightalt"  # Claude rewrites the selected text as you say, or writes new text
-    quick_model: str = "claude-code:sonnet"  # measured: warm, it answers faster than haiku (about 1 s for a rewrite)
+    quick_model: str = "claude-code:haiku"  # measured 480 ms TTFT with thinking disabled
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-4-live"
