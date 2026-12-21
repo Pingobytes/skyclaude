@@ -19,6 +19,7 @@ ROLES = {"button", "link", "list item", "radio button", "toggle button", "check 
 SAME_S = 1.5  # the same thing with the same buttons: only once in this time
 GHOST_S = 0.6
 WINDOW_TRIES = 25  # times 3 ms
+FAST_MOST = 6  # buttons: a dialog. More: a part of a program, where the larger local model guesses too much
 WINDOW_MOST = 25  # more names than this: a whole program, not a message
 
 
@@ -64,7 +65,9 @@ class Reactor:
 
     @property
     def active(self) -> bool:
-        return bool(self.lines) or (self.fast is not None and bool(self.goal))
+        """Only while lines that Claude wrote wait. Without them the local model once pressed 14 buttons in one session
+        that nobody had asked for: it read the whole page of a program and guessed from the task."""
+        return bool(self.lines)
 
     def _ensure_thread(self) -> None:
         if self._thread is None or not self._thread.is_alive():
@@ -74,12 +77,6 @@ class Reactor:
     def add(self, line: Line) -> None:
         self.lines[line.when.lower()] = line
         self._ensure_thread()
-
-    def watch(self, goal: str) -> None:
-        """Arm Tier-2 local reasoning for a watch task even when Claude wrote no `expect` lines."""
-        self.goal = goal
-        if self.active:
-            self._ensure_thread()
 
     def clear(self) -> None:
         self.lines = {}
@@ -166,7 +163,7 @@ class Reactor:
             got, tier = self.quick.decide(rules, title, text, [b[0] for b in buttons]), 1
         else:
             got, tier = Choice("unsure"), 0
-        if got.do == "unsure" and self.fast is not None and self.fast.ready() and self.goal and (window or time.monotonic() - news.t < 0.5):
+        if got.do == "unsure" and len(buttons) <= FAST_MOST and self.fast is not None and self.fast.ready() and self.goal and (window or time.monotonic() - news.t < 0.5):
             try:
                 got, tier = self.fast.decide(self.goal, title, text, [b[0] for b in buttons]), 2
             except Exception as exc:

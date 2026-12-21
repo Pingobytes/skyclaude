@@ -82,8 +82,11 @@ ASKS = re.compile(r"\b(?:can|could|would) you\b|\bplease\b|\bi (?:want|need|woul
                   r"click|press|tap|make|turn|set|put|change|switch|close|start|stop|find|search|look|play|pause|write|type|scroll|select|add|remove|"
                   r"create|move|enable|disable|take|get|give|bring|let'?s|do|save|zoom|mute|increase|decrease|lower|raise)\b", re.I)
 ADVERTS = re.compile(r"\b(?:newsletters?|marketing|adverts?|advertising|promotion\w*|special offers)\b", re.I)  # to switch these off harms nobody
-MAX_IMAGES = 12  # keep context compact so Claude answers quickly instead of bloating to 50k-100k+ tokens
-ROTATE_IDLE_IMAGES = 6  # swap to the warm spare between tasks
+# A long conversation is not slower (first word 1.1 s at 45k tokens, 1.5 s at 10k), but each new one costs 0.6 s more and forgets
+# what you did. So change it rarely, and between two tasks if possible.
+MAX_IMAGES = 48
+ROTATE_IDLE_IMAGES = 32  # swap to the warm spare between tasks
+SPARE_IMAGES = 24  # start the spare now (about 165 MB)
 ACT_NOW_VERBS = {"show", "inspect", "say", "note", "watch", "expect", "whenever", "open", "scroll", "move", "settle"}
 HOLDS_BACK = re.compile(r"\b(?:don'?t|do not|never|not|stop|cancel|wait|unless|except|instead|before|actually|scratch)\b", re.I)
 STRIP = 3  # pictures in the film strip
@@ -653,7 +656,7 @@ class LiveBrain(SkyBrain):
             if self.session.history or self.confirmed or self.task:
                 self.feedback.insert(0, "New conversation. Before this: " + " || ".join(self.session.history)
                                      + (f" || now: {self.task!r}, so far: " + "; ".join(self.confirmed[-12:]) if self.state != "idle" else ""))
-        if self.spare is None and self.talk.images >= 4:
+        if self.spare is None and self.talk.images >= SPARE_IMAGES:
             self._start_spare()  # warm in background, never blocking this look
         return self.talk
 
@@ -995,8 +998,6 @@ class LiveBrain(SkyBrain):
             if self.state != "watch":
                 self.print(f"watching: {watching}")
             self.state, self.waiting_for, self.sure_it_ends = "watch", watching, False
-            if hasattr(self.executor, "arm_fast_watch"):
-                await self.executor.arm_fast_watch(self.task)
             if acted or self.before == "work":
                 self.doubts = list(self.DOUBT_S) if not rules else []
             if acted:

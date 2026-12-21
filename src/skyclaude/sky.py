@@ -692,8 +692,12 @@ class SkyExecutor(Executor):
     alarms: list[tuple[float, asyncio.TimerHandle]] = []  # reminders that SkyClaude itself keeps (Windows)
     answer = ""  # what the last `system` command has to tell the user
 
+    level = ("", 0.0)  # the last step with the sound or the brightness, and when: "a bit lower" means that
+
     async def _system(self, cmd: Command, frame) -> None:
         a, self.answer = cmd.args, ""
+        if a["what"] in {"volume", "brightness", "media", "sound"}:
+            self.level = f"system {a['what']} {a.get('value', '')}".strip(), time.monotonic()
         if not self.live:
             return
         if self.should_stop():
@@ -1005,33 +1009,6 @@ class SkyExecutor(Executor):
             except Exception:
                 self.windows = None
 
-    async def arm_fast_watch(self, goal: str) -> None:
-        """Arm the local reactor with Tier-2 fast reasoning when entering watch mode, even if Claude wrote no `expect` lines."""
-        if not self.live or IS_WINDOWS or not goal or self.video.eyes is None:
-            return
-        from .linux import fast_brain
-        from .linux.react import Reactor
-
-        if not fast_brain.installed():
-            return
-        self._warm_fast()
-        if SkyExecutor.fast is None:
-            return
-
-        def click(x: float, y: float) -> None:
-            before = kwin.pointer()
-            self.backend.click_at(x, y)
-            self.backend.move_to(*before)
-
-        if self.reactor is None:
-            self._last_hit = self._last_hit or {"id": None, "below": [], "t": float("-inf"), "at": (0.0, 0.0), "checks": 0}
-            self.reactor = Reactor(SkyExecutor.quick, self.names, self._global, click, lambda: self.should_stop(), lambda: self.user_idle(),
-                                   lambda *a: self.on_rule(*a), OWN, self._last_hit, log=lambda **kw: self.on_decision(kw), fast=SkyExecutor.fast, goal=goal)
-        else:
-            self.reactor.fast = SkyExecutor.fast
-        self.reactor.watch(goal)
-        await self._attach_watch()
-
     async def _expect(self, cmd: Command, frame) -> None:
         """Claude thinks once, before. From then on this computer recognises the situation and reacts."""
         from .linux.quick import Line, Quick, why_not
@@ -1302,6 +1279,7 @@ class Session:
         self.lane.now = self.hands.state
         if not IS_WINDOWS:
             self.lane.titled = lambda name: apps.window_of(None, name, kwin.windows()) is not None
+            self.lane.buttons, self.lane.tab_app = self._button_names, self._tab_app
         self.provider, self.decider = get_provider(cfg.provider, cfg), get_decider(cfg.decider, cfg)
         self.video = LiveVideo(self.clock, self.ring, max_edge=cfg.max_edge, quality=cfg.jpeg_quality, data_dir=cfg.data_dir)
         self.video.eyes = getattr(self, "eyes", None)
@@ -1396,6 +1374,26 @@ class Session:
         return f"{step.command.raw} ({res.error or 'ok'})"
 
     names = None  # linux/names.py
+    NAMES_S = 6.0  # older names can be from another page
+    HAS_TABS = re.compile(r"chrom|firefox|brave|edge|vivaldi|falkon|opera|librewolf|zen|konsole|dolphin|kate|terminal|okular", re.I)
+
+    def _button_names(self) -> list[str]:
+        """Read when you began to speak (Listener). `tap` reads them again before it clicks."""
+        names = self.names
+        if names is None or time.monotonic() - names.t > self.NAMES_S:
+            return []
+        return [i.name for i in names.items if i.name and i.role in {"button", "link", "list item", "page tab", "toggle button", "tree item", "menu item"}]
+
+    def _tab_app(self) -> str:
+        """"Open a new tab" while a program without tabs is active: Ctrl+T must go to the browser."""
+        try:
+            windows, app = kwin.windows(), self.lane.apps.usual("browser")
+        except Exception:
+            return ""
+        active = next((w for w in windows if w["active"]), None)
+        if app is None or active is None or self.HAS_TABS.search(f"{active['app']} {active['cls']}") or apps.window_of(app, app.name, windows) is None:
+            return ""
+        return app.name
 
     async def _by_hand(self, step: Instant) -> ExecResult:
         res = ExecResult(step.command)

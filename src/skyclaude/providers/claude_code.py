@@ -26,11 +26,10 @@ KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BAS
 PLAN_SOURCES = {None, "none", "oauth"}  # anything else is a billed API key
 REPLY_TIMEOUT_S = 60.0
 LINE_LIMIT = 16 * 1024 * 1024
-# Haiku and Sonnet both think silently on complex/image turns, which added 1-4 s of dead wait
-# (measured with real desktop screenshot: Sonnet dropped 224 -> 17 output tokens, 1776 -> 772 ms TTFT).
+# Haiku thinks before each answer, which costs seconds; it accepts "disabled". Sonnet since 5.5 answers it with an error 400 and
+# the whole first request had to run again (+0.7 s): there --effort low is all that can be done.
 # CLAUDE_CODE_EXTRA_BODY is a setting of Claude Code; the empty edits list removes a field the API
 # accepts only with thinking. NotAccepted falls back automatically if a model or CLI rejects it.
-AT_ONCE = {"haiku", "claude-haiku-5-5", "sonnet", "claude-sonnet-4-6", "claude-sonnet-5-5"}
 
 
 class NotAccepted(ProviderError):
@@ -39,7 +38,7 @@ class NotAccepted(ProviderError):
 
 def at_once(model: str) -> dict[str, str]:
     body = {"thinking": {"type": "disabled"}, "context_management": {"edits": []}}
-    fast = model in AT_ONCE or model.startswith(("haiku", "sonnet", "claude-haiku-", "claude-sonnet-"))
+    fast = model.startswith(("haiku", "claude-haiku-"))
     return {"CLAUDE_CODE_EXTRA_BODY": json.dumps(body)} if fast else {}
 
 

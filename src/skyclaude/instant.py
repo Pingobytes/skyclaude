@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import everyday, hands
+from . import everyday, hands, places
 from .commands import WINDOW_WORDS, Command, parse_line
 from .decide.local import RISKY
 from .desktop import apps as _apps
@@ -22,6 +22,8 @@ NOISE = [
     (re.compile(r"(?:,\s*)+(?=,)"), ""),
     (re.compile(r"\b((?:can|could|would) you)\b[,\s]+(?=\1\b)", re.I), ""),
     (re.compile(r"\bopen up\b", re.I), "open"),
+    (re.compile(r"\b(?:pose|paws|pours)(?= (?:(?:the|this|that|my) )?(?:music|song|video|movie)\b)", re.I), "pause"),  # misheard
+    (re.compile(r"\b(search|look) up,\s+", re.I), r"\1 up "),
     # "..., or like it's paused right now, but can you just minimize it?" says the same thing again.
     (re.compile(r",?\s+or (?:like )?it(?:'s| is) (?:paused|playing)(?: right now)?", re.I), ""),
     (re.compile(r"(\b(minimi[sz]e|maximi[sz]e|pause)\b.+?),?\s+but (?:can|could) you (?:just )?\2 it\b[.?!]*$", re.I), r"\1"),
@@ -32,6 +34,8 @@ VIDEO = re.compile(r"(?P<a>minimi[sz]e|switch to|focus(?: on)?|bring up)\s+(?:th
                    r"(?:\s+(?:(?:that|which)(?:'s| is)?\s+)?(?:(?:currently\s+)?(?:playing|paused|running|on)))?(?:\s+right(?:\s+now)?)?", re.I)
 NEW_TAB_IN = re.compile(r"(?:open\s+)?(?:(?:a|another)\s+)?new tab\s+(?:in|on)\s+(.+)", re.I)
 BROWSERS = re.compile(r"\b(?:chrome|chromium|firefox|brave|edge|vivaldi|falkon|opera|librewolf|zen)\b", re.I)
+NEW_TAB = re.compile(r"(?:open\s+)?(?:(?:a|another)\s+)?new tab|open a tab", re.I)
+NEW_TAB_WORDS = re.compile(r"(?:search(?:\s+(?:up|for))?|look\s+(?:up|for)|google)\s+(?P<q>(?!(?:youtube|wikipedia|github|amazon|reddit|google|this|that|the page)\b|.*\s(?:on|in)\s+(?:youtube|wikipedia|github|amazon|reddit|google maps)$).+)", re.I)
 NEW_WINDOW_IN = re.compile(r"(?:open\s+)?(?:(?:a|another)\s+)?new window\s+(?:in|on|of|for)\s+(.+)", re.I)
 
 
@@ -45,7 +49,7 @@ def spoken(text: str) -> str:
     return s.strip(" ,")
 
 SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*[,;]\s+|(?<=[a-z0-9])\.\s+", re.I)
-POLITE = re.compile(r"^(?:(?:oh|ah|hey|hi|um+|uh+|so|well|and|also|then|alright|all right|please|can you|could you|would you|just|now|okay|ok|i want you to|i need you to|i'd like you to|go ahead and)\b[,\s]*)+|[\s,]*\b(?:please|for me|real quick|quickly|now|again please)\b[.!?]*$|[.!?,\s]+$", re.I)
+POLITE = re.compile(r"^(?:(?:right now|right(?=,)|yeah(?=,)|see(?=,? ok)|oh|ah|hey|hi|um+|uh+|so|well|and|also|then|alright|all right|please|can you|could you|would you|just|now|okay|ok|i want you to|i need you to|i'd like you to|go ahead and)\b[,\s]*)+|[\s,]*\b(?:please|for me|real quick|quickly|now|again please)\b[.!?]*$|[.!?,\s]+$", re.I)
 # "Close it when the download is done", "mute it, but not Spotify": the rest changes the first part.
 CONDITION = re.compile(r"^(?:but|except|only|unless|until|till|when|whenever|if|once|while|as soon as|before|after(?! that\b)|"
                        r"in (?:a|an|half|about|\d+|[a-z]+) (?:few )?(?:seconds?|minutes?|hours?)|at \d|"
@@ -128,6 +132,8 @@ class InstantLane:
         self.apps = apps or AppIndex()
         self.now = hands.State  # hands.py: numbers on the screen, something to repeat, ...
         self.titled = lambda name: False  # is there an open window with this in its title?
+        self.buttons = lambda: []  # names of the buttons of the active window
+        self.tab_app = lambda: ""  # the browser, if the active window has no tabs of its own
 
     def match(self, clause: str, size: tuple[int, int] = (1280, 720)) -> Instant | None:
         s = clean(clause)
@@ -161,7 +167,7 @@ class InstantLane:
             return None
         m = OPEN.match(s)
         if not m:
-            return None
+            return self.place(s)
         what = m.group(1)
         app = self.apps.find(NEW.sub("", NEW.sub("", what)))
         if app is not None:
@@ -173,7 +179,15 @@ class InstantLane:
         target = website(what) or folder(what)
         if target:
             return Instant(s, Command("open", {"target": target, "text": target}, f'open "{target}"'))
-        return None
+        return self.place(s)
+
+    def place(self, s: str) -> Instant | None:
+        """"go back to small boot racing": a chat, tab or page whose name is a button on the screen."""
+        m = places.GO.fullmatch(s)
+        name = m and places.nearest(m["what"], self.buttons())
+        if not name or '"' in name or not harmless([name]) or LOOK_FIRST.search(name):
+            return None
+        return Instant(s, Command("tap", {"text": name}, f'tap "{name}"'))
 
     def hands(self, s: str) -> Instant | None:
         found = hands.match(s, self.now())
@@ -181,6 +195,14 @@ class InstantLane:
 
     def there(self, clause: str, steps: list[Instant]) -> Instant | None:
         """"open YouTube and search for cats": search on the page that was just opened."""
+        if steps and (hit := hands.level(clean(clause), steps[-1].command.raw)) is not None:  # "put the music on and lower it a bit"
+            return Instant(clause, hit, True)
+        if steps and steps[-1].command.raw == "press ctrl+t":  # the new tab waits for words
+            m = NEW_TAB_WORDS.fullmatch(clean(clause))
+            hit = None if m else self.find(clean(clause))
+            words = m["q"] if m and not PRONOUN.match(m["q"]) else re.sub(r"^(?:search|look) up ", "", clean(clause), flags=re.I) if hit is not None and "google.com/search" in hit.command.raw else ""
+            if words and '"' not in words and "\\" not in words:
+                return Instant(clause, Command("type", {"text": words + "\n", "search": True}, f'type "{words}\\n"'), True)
         app = steps[-1].command.args.get("app") if steps and steps[-1].command.verb == "open" else None
         if app and "calc" in f"{app.name} {app.path}".lower():
             keys = everyday.sum_to_type(clean(clause))
@@ -253,6 +275,8 @@ class InstantLane:
     def tab_in(self, clause: str) -> list[Instant]:
         """"open a new tab in Chrome": go to Chrome, then the key."""
         s = clean(clause)
+        if NEW_TAB.fullmatch(s) and (browser := self.tab_app()):
+            return [Instant(s, Command("window", {"action": "focus", "app": browser}, f'window focus "{browser}"')), Instant(s, parse_line("press ctrl+t"), True)]
         m = NEW_TAB_IN.fullmatch(s)
         app = m and self.apps.find(m[1])
         if not app or not (self.apps.is_browser(app) or BROWSERS.search(app.name)):
@@ -274,7 +298,7 @@ class InstantLane:
             if m is None and partial:
                 break
             clause, tail = (rest[:m.start()], rest[m.end():]) if m else (rest, "")
-            if not clean(clause):
+            if not clean(f"{clause},"):  # also "Right, ..."
                 rest = tail
                 continue
             if steps and everyday.is_remark(rest, steps[-1].command.verb):

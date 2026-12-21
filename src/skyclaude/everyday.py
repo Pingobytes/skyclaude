@@ -45,7 +45,8 @@ RULES: list[tuple[str, str]] = [
     # media
     (rf"pause(?: {THE}{MUSIC})?|(?:stop|hold) {THE}(?:music|song|video|movie|film|playback|podcast)|stop playing(?: {THE}{MUSIC})?", "system media pause"),
     (rf"(?:play|resume|unpause|continue|continue playing)(?: {THE}(?:music|song|video|movie|film|playback|podcast|it))?|"
-     rf"(?:start|resume) {THE}(?:music|song|video|movie|playback)(?: again)?|(?:play|resume) (?:it|the music|the video) again|press play|hit play", "system media play"),
+     rf"(?:start|resume) {THE}(?:music|song|video|movie|playback)(?: again)?|(?:play|resume) (?:it|the music|the video) again|press play|hit play|"
+     rf"(?:put|turn|switch) (?:{THE}(?:music|song|video|movie|podcast) (?:back )?on|(?:back )?on {THE}(?:music|song|video|movie|podcast))(?: again)?", "system media play"),
     (rf"skip(?: (?:to )?{THE}(?:next |this )?(?:song|track|one|video|episode))?|next (?:song|track|video|episode)|(?:play|go to|skip to|put on) {THE}next (?:song|track|one|video|episode)|"
      rf"skip (?:it|this)", "system media next"),
     (rf"(?:previous|last) (?:song|track)|(?:play|go back to|go to) {THE}(?:previous|last) (?:song|track|episode|video|one)", "system media previous"),

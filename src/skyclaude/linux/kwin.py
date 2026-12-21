@@ -16,8 +16,10 @@ from collections import deque
 from ..types import DisplayGeometry
 
 TIMEOUT = 3.0
+CLASH_S = 0.15  # a script answers in 1 to 2 ms
 _lock = threading.Lock()
 _conn = None
+_taken: set[int] = set()  # script numbers that belong to somebody else, see _start
 
 
 class KWinError(RuntimeError):
@@ -51,6 +53,18 @@ def _drop_connection() -> None:
         _conn = None
 
 
+def _start(conn, sid: int, again: bool = False) -> None:
+    """Run a script that was just loaded. KWin numbers scripts by how many there are: when another program
+    removes an older one, the next number is one that is in use, and "run" reaches the wrong script. Then
+    every question waited for TIMEOUT. "start" runs all scripts that do not run yet, whatever their number."""
+    if again:
+        _taken.add(sid)
+    if sid in _taken:
+        _call(conn, "/Scripting", "org.kde.kwin.Scripting", "start")
+    else:
+        _call(conn, f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
+
+
 def evaluate(expression: str):
     """Value of a JavaScript expression inside KWin (must be JSON-safe)."""
     from jeepney import HeaderFields, MatchRule, MessageType, new_method_return
@@ -72,10 +86,18 @@ def evaluate(expression: str):
                     if sid < 0:
                         raise KWinError("KWin refused the script")
                     try:
-                        _call(conn, f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
-                        deadline = time.monotonic() + TIMEOUT
+                        _start(conn, sid)
+                        deadline, tried = time.monotonic() + TIMEOUT, sid in _taken
                         while True:
-                            msg = conn.recv_until_filtered(replies, timeout=max(0.01, deadline - time.monotonic()))
+                            left = max(0.01, deadline - time.monotonic())
+                            try:
+                                msg = conn.recv_until_filtered(replies, timeout=left if tried else min(left, CLASH_S))
+                            except TimeoutError:
+                                if tried:
+                                    raise
+                                tried = True
+                                _start(conn, sid, again=True)
+                                continue
                             if msg.header.message_type is MessageType.method_call:
                                 conn.send(new_method_return(msg))
                             if HeaderFields.sender in msg.header.fields and msg.body and msg.body[0] == token:
@@ -281,13 +303,15 @@ class WindowWatch:
         self._thread: threading.Thread | None = None
 
     def start(self) -> "WindowWatch":
+        from jeepney import MatchRule, new_method_return
         from jeepney.io.blocking import open_dbus_connection
 
         self.conn = open_dbus_connection(bus="SESSION")
         js = ("workspace.windowActivated.connect(function (w) { if (!w) return; "
               f'callDBus("{self.conn.unique_name}", "/skyclaude", "org.skyclaude.Bridge", "Active", JSON.stringify('
               "{id: String(w.internalId), pid: w.pid, title: String(w.caption), dialog: !!(w.dialog || w.modal || w.transient), "
-              "client: [w.clientGeometry.x, w.clientGeometry.y, w.clientGeometry.width, w.clientGeometry.height]})); });\n")
+              "client: [w.clientGeometry.x, w.clientGeometry.y, w.clientGeometry.width, w.clientGeometry.height]})); });\n"
+              f'callDBus("{self.conn.unique_name}", "/skyclaude", "org.skyclaude.Bridge", "Ready", "");\n')
         fd, path = tempfile.mkstemp(suffix=".js", dir=os.environ.get("XDG_RUNTIME_DIR"))
         with os.fdopen(fd, "w") as fh:
             fh.write(js)
@@ -295,7 +319,14 @@ class WindowWatch:
             sid = _call(self.conn, "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (path, self.name))[0]
             if sid < 0:
                 raise KWinError("KWin refused the script")
-            _call(self.conn, f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
+            known = sid in _taken
+            with self.conn.filter(MatchRule(type="method_call", interface="org.skyclaude.Bridge", member="Ready"), queue=deque()) as hello:
+                _start(self.conn, sid)
+                try:
+                    self.conn.send(new_method_return(self.conn.recv_until_filtered(hello, timeout=CLASH_S)))
+                except TimeoutError:
+                    if not known:
+                        _start(self.conn, sid, again=True)
         finally:
             os.unlink(path)
         self._thread = threading.Thread(target=self._run, name="skyclaude-windows", daemon=True)

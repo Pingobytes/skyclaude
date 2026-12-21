@@ -562,12 +562,17 @@ def test_act_while_speaking_allows_safe_commands_and_holds_mutating():
     assert asyncio.run(wait_and_check(Words("close this window", hold=asyncio.Event()), Command("window", {"action": "close", "app": ""}, "window close")))
 
 
-def test_sonnet_disables_thinking_in_at_once():
+def test_only_haiku_gets_the_setting_that_sonnet_refuses():
     from skyclaude.providers.claude_code import at_once
 
-    assert "CLAUDE_CODE_EXTRA_BODY" in at_once("sonnet")
     assert "CLAUDE_CODE_EXTRA_BODY" in at_once("haiku")
-    assert "CLAUDE_CODE_EXTRA_BODY" in at_once("claude-sonnet-4-6")
+    assert at_once("sonnet") == {} and at_once("claude-opus-5-5") == {}  # error 400, and the first request ran twice
+
+
+def test_a_conversation_lasts_for_more_than_a_few_looks():
+    from skyclaude import sky_live
+
+    assert sky_live.MAX_IMAGES >= 40 and sky_live.SPARE_IMAGES < sky_live.ROTATE_IDLE_IMAGES < sky_live.MAX_IMAGES < 100
 
 
 def test_wrong_tab_guard_blocks_ctrl_w_after_failed_tap():

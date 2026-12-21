@@ -35,6 +35,7 @@ class State:
     dictating: bool = False
     again: bool = False  # the last local step can be done again
     more: bool = False  # ... and "a little more" makes sense for it
+    level: str = ""  # the last step with the sound or the brightness, by this computer or by Claude: "system volume down"
 
 
 N = rf"(?P<n>\d+|(?:(?:{NUMBER_WORD})[ -]?)+)"
@@ -145,6 +146,30 @@ def key(s: str) -> tuple[Command, bool] | None:
     return cmd, quiet
 
 
+_A_BIT = r"(?: (?:a|just a|by a) (?:little |tiny )?(?:bit|little|touch|notch))?(?: more| further)?"
+_IT = r"(?:it|that|this|the (?:music|sound|song|audio))"
+LEVEL = [
+    (re.compile(rf"(?:(?:turn|bring|put|make|crank|move|push|take) )?(?:{_IT} )?(?:back )?(?:up{_A_BIT}|(?:(?:a|just a) (?:little |tiny )?(?:bit|little) )?(?:louder|higher|brighter))|raise {_IT}{_A_BIT}", re.I), "up"),
+    (re.compile(rf"(?:(?:turn|bring|put|make|move|push|take) )?(?:{_IT} )?(?:back )?(?:down{_A_BIT}|(?:(?:a|just a) (?:little |tiny )?(?:bit|little) )?(?:quieter|softer|lower|darker|dimmer))|(?:lower(?:ed)?|reduce|decrease)(?: {_IT})?{_A_BIT}", re.I), "down"),
+]
+LEVEL_TO = re.compile(rf"(?:just )?(?:(?:put|set|make|turn|bring|take|drop|lower|raise|change|get) {_IT} )?(?:back )?(?:up |down )?(?:to|at) {N}(?: ?%| ?percent)?", re.I)
+
+
+def level(s: str, last: str) -> Command | None:
+    """"A bit lower", "put it to 20": after a step with the sound, the music or the brightness it is clear what is meant."""
+    m = re.match(r"system (volume|brightness|media|sound)(?: (up|down))?", last)
+    s = re.sub(r"^just ", "", s.strip(" .!?,"), flags=re.I)
+    if m is None:
+        return None
+    what = "brightness" if m[1] == "brightness" else "volume"
+    if (to := LEVEL_TO.fullmatch(s)) is not None:
+        n = number(to["n"])
+        return parse_line(f"system {what} {n}") if isinstance(n, int) and 0 <= n <= 100 else None
+    if m[2] and MORE.fullmatch(s):
+        return parse_line(f"system {what} {m[2]}")
+    return next((parse_line(f"system {what} {way}") for pattern, way in LEVEL if s.lower() not in {"up", "down"} and pattern.fullmatch(s)), None)
+
+
 def match(s: str, now: State) -> tuple[Command, bool, bool] | None:
     """(command, needs no safety check, only in a text field)"""
     s = s.strip(" .!?,")
@@ -162,6 +187,8 @@ def match(s: str, now: State) -> tuple[Command, bool, bool] | None:
             return hands("roll-stop", "stop scrolling"), True, False
         if m := re.fullmatch(r"(?:(?:a (?:bit|little) )?(faster|slower)|speed up|slow down)", s, re.I):
             return hands("roll-speed", s.lower(), by=2 if m[1] and m[1].lower() == "faster" or "up" in s.lower() else .5), True, False
+    if now.level and (hit := level(s, now.level)) is not None:
+        return hit, True, False
     if now.again and (m := AGAIN.fullmatch(s)):
         n = 2 if m["twice"] or m["twice2"] else number(m["n"] or m["m"] or "1")
         return (hands("again", f"again x{n}" if n > 1 else "again", n=n), True, False) if isinstance(n, int) and 1 <= n <= MAX_TIMES else None
@@ -279,10 +306,12 @@ class Hands:
     def state(self) -> State:
         fresh = self.last is not None and time.monotonic() - self.last[1] < HOLD_S
         raw = self.last[0].raw if fresh else ""
+        kind, at = getattr(self.s.executor, "level", ("", 0.0)) if getattr(self.s, "executor", None) is not None else ("", 0.0)
         if (self.marks or self.grid is not None) and time.monotonic() - self.shown > SHOW_S:
             self.marks, self.grid = [], None  # the app took them away
         return State(marks=len(self.marks), grid=self.grid is not None, rolling=self.rolling is not None and not self.rolling.done(),
-                     dictating=self.dictating, again=fresh, more=bool(re.match(r"scroll |system (?:volume|brightness) (?:up|down)|press control\+[=-]$|press ctrl\+[=-]$", raw)))
+                     dictating=self.dictating, again=fresh, more=bool(re.match(r"scroll |system (?:volume|brightness) (?:up|down)|press control\+[=-]$|press ctrl\+[=-]$", raw)),
+                     level=kind if time.monotonic() - at < HOLD_S else "")
 
     def did(self, cmd: Command) -> None:
         """After each local step."""

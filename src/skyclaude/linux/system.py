@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from . import kwin
 
 SINK, SOURCE = "@DEFAULT_AUDIO_SINK@", "@DEFAULT_AUDIO_SOURCE@"
 UNIT = "skyclaude-remind-"  # our timers
+_lock = threading.Lock()
+_conn = None
 PLAYER, PROPS = "org.mpris.MediaPlayer2.Player", "org.freedesktop.DBus.Properties"
 
 
@@ -30,11 +33,18 @@ def _run(*cmd: str, wait: bool = True) -> str:
 
 
 def _dbus(bus: str, path: str, iface: str, member: str, sig: str | None = None, body: tuple = ()):
-    with kwin._lock:
+    global _conn
+    with _lock:  # not KWin's connection: a player that hangs must not stop all questions about windows
         try:
-            return kwin._call(kwin._connection(), path, iface, member, sig, body, bus=bus)
+            if _conn is None:
+                from jeepney.io.blocking import open_dbus_connection
+
+                _conn = open_dbus_connection(bus="SESSION")
+            return kwin._call(_conn, path, iface, member, sig, body, bus=bus)
         except Exception as exc:
-            kwin._drop_connection()
+            if _conn is not None:
+                _conn.close()
+            _conn = None
             raise RuntimeError(f"{bus} did not answer ({type(exc).__name__})") from exc
 
 
