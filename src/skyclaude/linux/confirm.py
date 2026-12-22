@@ -23,8 +23,8 @@ def accepted(returncode: int | None, elapsed: float) -> bool:
 
 
 def make_confirm(monitor=None):
-    async def confirm(cmd, verdict) -> bool:
-        text = f"<b>{html.escape(verdict.reason)}</b><br><br>SkyClaude stopped before this step: {html.escape(cmd.raw[:300])}"
+    async def confirm(cmd, verdict, hint="") -> bool:
+        text = f"<b>{html.escape(verdict.reason)}</b><br><br>SkyClaude stopped before this step: {html.escape(cmd.raw[:300])}<br><br>{html.escape(hint)}"
         if monitor is not None:
             monitor.paused = True  # answering is not an interruption; Esc twice still counts
         start = time.monotonic()

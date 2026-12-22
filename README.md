@@ -110,6 +110,7 @@ Open the window. **Check for updates** looks on GitHub and then becomes **Update
 
   These are new. They were tested on the private KDE desktop, but not yet on Windows, and the system switches not yet on a real system.
 - **Voice without a wait.** The action comes about 0.15 s after your last word (recorded test voices, RTX 5070 Ti). If a game or another model fills the graphics card, a small model on the processor takes over (0.2 s). On a Windows computer without such a card it is about 0.4 s. Closing a window, locking and typing wait for a longer silence, so that a breath in the middle of a sentence cannot cause them. While the screen is locked, SkyClaude ignores all speech.
+- **Short requests (Linux).** You can say less: a part of the name of a page, a chat or a tab on the screen ("paper boat racing"), "a bit more" after a scroll or a volume step, "make that sixty", or "just send it" after SkyClaude typed a text. With the optional short mind (see below), loose sentences such as "can you go to the night sky one" also run on this computer.
 - **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
 - **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
 - **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
@@ -141,6 +142,12 @@ Newer numbers (December 2026, 3 runs with 15 events each): when a dialog opens, 
 
 The model is [qev-0.8b](https://huggingface.co/Labqoat/qev-0.8b) (Labqoat, Apache-2.0), run by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT, Vulkan): 0.9 GB on the disk, 1.3 GB on the graphics card, 4 GB of free memory to start. It runs on Linux in its own process without network and without access to your files, and goes away after ten minutes without a question. It recognises; it does not think. It cannot count, compare, judge or know facts, so these cases stay with Claude. If a window is about money, passwords, permission or deletion and Claude's line does not say so, the click waits for Claude, too.
 
+### Optional: the short mind (Linux)
+
+A sentence that no rule knows is often one small step: open that page, go back, a bit louder. Claude needs 1 to 2 seconds for it. If the file `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` ([Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507), Apache-2.0, 2.5 GB) is in `~/.skyclaude/quick` next to the quick mind, that model chooses the step in about 30 ms. There is no installer for it yet.
+
+It can only choose from a fixed list: a page, chat or tab that is on the screen now, an open window, scroll, back, sound and music. It cannot press buttons that save, send, pay or delete, and it cannot type. If it is not sure, or if the sentence asks for more than one step, Claude gets the sentence as before. In a spoken test on the private desktop, four page changes came 0.22 to 0.63 s after the last word, and 1.24 to 1.90 s through Claude (one run). In 45 lines of ordinary talk it did nothing wrong. The model takes 3.3 GB on the graphics card and does not start if less than 4.5 GB are free.
+
 ## Safety and privacy
 
 **It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. If a page only asks again what you said already ("Apply the changes?" after "Save changes"), SkyClaude presses yes. If that question has any new word or number ("to all 14 teams?", "cannot be undone"), Claude reads it first. It asks you, in plain words, only if a step would:
@@ -151,7 +158,9 @@ The model is [qev-0.8b](https://huggingface.co/Labqoat/qev-0.8b) (Labqoat, Apach
 - switch off protection, give remote access, or run an unknown program
 - send something that you did not ask for, or follow an order that only stands on the screen
 
-Commands such as `sudo`, `rm -rf` and `Remove-Item -Recurse` always ask. This check is a model and **can be wrong**. Do not leave SkyClaude alone with accounts or files that you cannot lose.
+You can click the answer or say it: "do it", "go ahead" or "no". A plain "yes" or "yeah" is not enough, because it can be meant for somebody else. If you ask for something new, the open question counts as "no".
+
+Commands such as `sudo`, `rm -rf` and `Remove-Item -Recurse` always ask, and only a click allows them. This check is a model and **can be wrong**. Do not leave SkyClaude alone with accounts or files that you cannot lose.
 
 **What leaves your computer.** While Claude works on a request, pictures of the shared screen, your words, and from the active window the names of its buttons and (on Linux) the text of a web page outside the picture go to Anthropic through Claude Code. With the open microphone this includes every sentence that is not dropped here, so switch the microphone off for private talks, or use the wake word. Speech recognition runs on this computer. Sound is never sent or saved.
 

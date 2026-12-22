@@ -53,6 +53,7 @@ from .providers.base import Message
 from .safety import KillSwitch, SafetyGate
 from .safety.gate import Verdict
 from .safety.judge import Judge
+from .short import Short
 from .tasks import TaskStore
 from .telemetry import Telemetry
 
@@ -336,10 +337,18 @@ class SkyExecutor(Executor):
     async def execute(self, cmd: Command, frame) -> ExecResult:
         began = time.monotonic()
         try:
-            return await self._execute(cmd, frame)
+            res = await self._execute(cmd, frame)
+            if self.short is not None and res.error is None:
+                if cmd.verb == "type":
+                    self.short.typed_t = float("-inf") if cmd.args["text"].endswith("\n") else time.monotonic()
+                elif cmd.verb == "press" and {k.lower() for k in cmd.args["keys"]} & {"return", "enter"}:
+                    self.short.typed_t = float("-inf")  # it is sent
+            return res
         finally:
             if cmd.verb in commands.MUTATING:
                 self.last_action = (began, time.monotonic())
+
+    short = None  # short.py
 
     async def _make_room(self, cmd: Command, frame) -> None:
         """A click that lands on our own round button must reach the app under it."""
@@ -1280,6 +1289,7 @@ class Session:
         if not IS_WINDOWS:
             self.lane.titled = lambda name: apps.window_of(None, name, kwin.windows()) is not None
             self.lane.buttons, self.lane.tab_app = self._button_names, self._tab_app
+            self.short = self.lane.short = Short()
         self.provider, self.decider = get_provider(cfg.provider, cfg), get_decider(cfg.decider, cfg)
         self.video = LiveVideo(self.clock, self.ring, max_edge=cfg.max_edge, quality=cfg.jpeg_quality, data_dir=cfg.data_dir)
         self.video.eyes = getattr(self, "eyes", None)
@@ -1294,7 +1304,8 @@ class Session:
         if self.live and self.monitor.error:
             raise RuntimeError(f"{self.monitor.error}. The stop key would not work, so live mode is refused.")
         self.gate = SkyGate(self.decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
-                            confirm=make_confirm(self.monitor), live=self.live)
+                            confirm=self.ask_user, live=self.live)
+        self._box = make_confirm(self.monitor)
         self.extra = SKY_PROMPT + (SHOW_PROMPT if shutil.which("bigarrow") else "") + ("" if IS_WINDOWS else KEEP_PROMPT) + (HAND_PROMPT if can_keep() else "") + (EXPECT_PROMPT if can_expect() else "") + user_rules()
         self.system = system_prompt(getattr(self.provider, "coordinate_space", "pixels")) + self.extra
         # The slow parts do not need each other.
@@ -1308,6 +1319,7 @@ class Session:
                 await asyncio.gather(warm, return_exceptions=True)
                 raise failed
         self.executor = SkyExecutor(self.backend, self.clock, self.killswitch, self.live, self.video, self.lane.apps)
+        self.executor.short = self.short
         # A request that this computer does itself is new: an old "stop" or a mouse movement before it does not count.
         self.executor.should_stop = lambda: self.killswitch.stopped or (
             not OWN_REQUEST.get() and bool(self.brain and self.brain.interrupted.is_set()))
@@ -1361,6 +1373,8 @@ class Session:
                         break
             if not res.error:
                 self.hands.did(step.command)
+                if self.short is not None:
+                    self.short.did(step.command.raw)
             told = step.command.args["text"] if step.command.verb == "say" else self.executor.answer
             if told and self.live and not res.error:
                 self.told = asyncio.ensure_future(notify(told))
@@ -1372,6 +1386,78 @@ class Session:
         if res.error:
             return None  # for example a button that is not found: Claude takes over
         return f"{step.command.raw} ({res.error or 'ok'})"
+
+    question: asyncio.Future | None = None  # a safety question is open
+    question_t = 0.0
+    voice_yes = False  # you can say "do it"; else only a click counts
+
+    async def ask_user(self, cmd: Command, verdict: Verdict) -> bool:
+        """A window with the question. You can also answer it with your voice."""
+        self.question, self.question_t = asyncio.get_running_loop().create_future(), time.monotonic()
+        self.voice_yes = self.gate.rule_check(cmd) is None  # a command that can delete files needs your hand
+        hint = 'Click, or say "do it" or "no".' if self.voice_yes else 'Click "Do it" to allow it. You can say "no".'
+        spoken, box = self.question, asyncio.ensure_future(self._box(cmd, verdict, hint))
+        try:
+            await asyncio.wait({spoken, box}, return_when=asyncio.FIRST_COMPLETED)
+            if box.done():
+                return box.result() and not (spoken.done() and not spoken.result())
+            box.cancel()
+            await asyncio.gather(box, return_exceptions=True)
+            if spoken.result():
+                await asyncio.sleep(0.4)  # the focus returns to the app
+            return spoken.result()
+        finally:
+            self.question = None
+            box.cancel()
+
+    def answers(self, words: str, began: float) -> bool | None:
+        """Your spoken answer to the open question, or None. A yes needs clear words that you began to say after the question came:
+        a "yeah" to somebody else must not delete a file."""
+        if self.question is None or self.question.done():
+            return None
+        if SAYS_NO.fullmatch(words.strip()):
+            return False
+        return True if self.voice_yes and SAYS_YES.fullmatch(words.strip()) and began > self.question_t + 0.3 else None
+
+    def answer_question(self, yes: bool) -> None:
+        if self.question is not None and not self.question.done():
+            self.out(f"you answered: {'do it' if yes else 'no'}")
+            self.question.set_result(yes)
+
+    short = None  # short.py
+    THINK_S = 0.2  # normally 0.03; a busy graphics card must not make Claude wait
+    _seeing: asyncio.Task | None = None
+
+    def listen(self) -> None:
+        """You begin to speak: the local model reads what is on the screen now."""
+        if self.short is None or not self.live or self._seeing is not None and not self._seeing.done():
+            return
+        self.executor._warm_fast()
+
+        async def see() -> None:
+            reading = getattr(self.brain, "_reading", None)
+            if reading is not None:
+                await asyncio.wait([reading], timeout=1.0)
+            if self.names is None:
+                return
+            windows = [w for w in await asyncio.to_thread(kwin.windows) if "skyclaude" not in f"{w['app']} {w['title']}".lower()]
+            active = next((f"{w['app']} {w['title']}" for w in windows if w["active"]), "")
+            self.short.brain = SkyExecutor.fast
+            self.short.see(self.names.items, [(w["app"].rsplit(".", 1)[-1], w["title"]) for w in windows if not w["active"]], active)
+            await asyncio.to_thread(self.short.prime)
+
+        self._seeing = asyncio.ensure_future(see())
+        self._seeing.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+    async def think(self, text: str) -> None:
+        """The words after which you were silent, if no rule knows them: is it one small step?"""
+        if self.short is None or not text or not self.short.worth(text) or self.lane.split(text)[0]:
+            return
+        began = time.monotonic()
+        task = asyncio.ensure_future(asyncio.to_thread(self.short.think, text))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        await asyncio.wait([task], timeout=self.THINK_S)
+        self.tele.event("short", words=len(text.split()), step=self.short.step(text), ms=round((time.monotonic() - began) * 1000))
 
     names = None  # linux/names.py
     NAMES_S = 6.0  # older names can be from another page
@@ -1558,6 +1644,8 @@ class Listener:
         self.part, self.written, self.wrote = 0, "", False  # dictation: part of this sentence, its text in the field
 
     def addressed(self, text: str) -> str | None:
+        if self.answer(text) is not None:
+            return text  # a safety question is open: "no" is not small talk
         if self.pending:
             m = WAKE.match(text)
             return f"{self.pending} {text[m.end():] if m else text}"
@@ -1586,7 +1674,11 @@ class Listener:
         if STOP.match(body):
             if not self.stopped:
                 self.stopped = True
-                self.s.stop_task()
+                self.s.stop_task()  # also closes an open question
+            return ""
+        if (yes := self.answer(body)) is not None:
+            if final:
+                self.s.answer_question(yes)
             return ""
         if TAKE_BACK.match(body) and not self.stopped and self.s.busy and not self.planned:
             self.stopped = True
@@ -1687,8 +1779,20 @@ class Listener:
         was, self.last_words = self.last_words, words
         return len(was) >= 3 and words[:len(was) - 1] == was[:-1]  # the last word was perhaps only half spoken
 
+    async def think(self, text: str) -> None:
+        if (own := getattr(self.s, "think", None)) is not None and not self.dictating and (body := self.addressed(text)):
+            await own(body)
+
+    began = 0.0  # when you began this sentence
+
+    def answer(self, body: str) -> bool | None:
+        own = getattr(self.s, "answers", None)
+        return own(body, self.began) if own is not None else None
+
     def for_claude(self, rest: str) -> bool:
         """False if the whole sentence runs on this computer: then no look must start."""
+        if self.answer(rest) is not None:
+            return False
         f = self.s.ring.newest()
         return bool(self.s.lane.split(rest, (f.width, f.height))[1])
 
@@ -1709,6 +1813,8 @@ class Listener:
             return
         self.speculate(rest)  # keeps the running plan if the words are the same
         self.hold.set()
+        if getattr(self.s, "question", None) is not None and ORDER.match(rest):
+            self.s.answer_question(False)  # you want something else now: an open question must not block it
 
     async def _wait_for_rest(self, rest: str) -> None:
         await asyncio.sleep(UNFINISHED_S)
@@ -1748,6 +1854,8 @@ class Listener:
         pauses, known = 0, (-1, "")  # the number of the pause, and the words that were recognized in it
         took, locked = 0.0, False
         busy: asyncio.Task | None = None
+        if (listen := getattr(self.s, "listen", None)) is not None:
+            listen()  # the local model needs some seconds to load
 
         def speakers(pcm: bytes, rate: int, final: bool = False) -> bool | None:
             return self.detector.from_speakers(len(pcm) / 2 / rate, final) if self.detector is not None and rate == 16000 else False
@@ -1775,6 +1883,7 @@ class Listener:
             tell("words", text)
             if pause:
                 known = pause, text
+                await self.think(text)
                 need = self.silence(text)
                 self.look_ahead(text)
                 # Start Claude right away during the pause instead of sleeping for PAUSE_MS first.
@@ -1835,9 +1944,12 @@ class Listener:
                 if locked:
                     continue  # nobody sits at this computer
                 if ev.kind == "start":
+                    self.began = now
                     tell("hearing")
                     if (ready := getattr(getattr(self.s, "brain", None), "_read_names", None)) is not None:
                         ready()  # the buttons are known before you finish the sentence
+                    if (listen := getattr(self.s, "listen", None)) is not None:
+                        listen()
                     if self.late is not None:  # the rest of the unfinished sentence
                         self.late.cancel()
                         self.late = None
@@ -1873,6 +1985,7 @@ class Listener:
                         tell("nothing")
                         continue
                     text = known[1] if paused and known[0] == pauses and known[1] else await recognize(ev.pcm, rate)
+                    await self.think(text)
                     if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate):
                         self.withdraw()
                         tell("nothing")
@@ -1915,6 +2028,10 @@ def tell(what: str, text: str = "") -> None:
         print(f"@ear {what} {' '.join(text.split())}".rstrip(), flush=True)
 
 
+SAYS_YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|please|press|click|just)\W+)*(?:do it|go ahead|confirm|i confirm|yes please|that'?s ok(?:ay)?)(?:\W+(?:please|now|thanks|thank you))*\W*", re.I)
+SAYS_NO = re.compile(r"(?:(?:no|nope|nah|oh|please|god)\W+)*(?:no|nope|don'?t(?: do (?:it|that))?|do not(?: do (?:it|that))?|cancel(?: (?:it|that))?|never ?mind|leave it|rather not|not now)(?:\W+(?:please|thanks|thank you))*\W*", re.I)
+ORDER = re.compile(r"\W*(?:(?:oh|hey|ok|okay|and|now|then|so|also|just|please|no|instead|can you|could you)\W+)*(?:open|show|go|click|press|tap|make|turn|set|put|change|switch|close|start|find|search|look|"
+                   r"play|pause|write|type|scroll|select|add|create|move|take|get|give|bring|tell|ask|reply|send|minimi[sz]e|maximi[sz]e)\b", re.I)
 COMMAND_LINE = re.compile(r"^(?:\$ *)?skyclaude\b *(.*)$")  # typed in a running SkyClaude by mistake
 
 

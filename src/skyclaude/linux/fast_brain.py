@@ -1,4 +1,5 @@
-"""Tier-2 local fast reasoner: a 4B instruction model on this computer that handles
+"""Tier-2 local fast reasoner: a 4B instruction model on this computer. It picks the step for a
+short request in free words (`pick`, see ../short.py, about 30 ms), and it handles
 dialogs the 0.8B quick mind (`quick.py`) was unsure about — numbers, dates, trivia,
 word checks, and multi-part conditions — in ~150-250 ms instead of waiting 1-1.5 s
 for Claude.
@@ -38,6 +39,7 @@ from .quick import (
 MODEL = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
 NEED_RAM_GB = 5.0
 SURE = 0.90
+NEED_VRAM_GB = 4.5  # it takes 3.3; a game or a 3D program must not run out of memory because of it
 MAX_WARM_MS = 600.0  # if GPU is too full and it falls back to CPU, step aside so Claude isn't slowed down
 
 SYSTEM = (
@@ -62,6 +64,14 @@ def why_not() -> str:
         return "the fast local reasoner is not installed"
     if (ram := free_ram_gb()) < NEED_RAM_GB:
         return f"the fast local reasoner needs {NEED_RAM_GB:.0f} GB of free memory, {ram:.1f} GB is free"
+    if shutil.which("nvidia-smi"):
+        from .hand import free_vram_gb
+
+        try:
+            if (card := free_vram_gb()) < NEED_VRAM_GB:
+                return f"the fast local reasoner needs {NEED_VRAM_GB:.1f} GB on the graphics card, {card:.1f} GB is free"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
     return ""
 
 
@@ -79,8 +89,8 @@ def command(sock: Path) -> list[str]:
     cache.mkdir(parents=True, exist_ok=True)
     run = [
         str(SERVER), "-m", str(HOME / MODEL), "--host", str(sock),
-        "--fit", "on", "-c", "1024", "-ctk", "q8_0", "-ctv", "q8_0",
-        "--parallel", "1", "--no-webui", "-fa", "on", "--cache-ram", "128",
+        "--fit", "on", "-c", "6144", "-ctk", "q8_0", "-ctv", "q8_0",
+        "--parallel", "2", "--no-webui", "-fa", "on", "--cache-ram", "128",
     ]
     if not shutil.which("bwrap"):
         return run
@@ -209,6 +219,15 @@ class FastBrain:
                 proc.kill()
                 proc.wait()
 
+    def pick(self, system: str, user: str, grammar: str, tokens: int) -> tuple[str, float]:
+        """One of the answers that the grammar allows, and how sure the model is of it."""
+        body = json.dumps({
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0.0, "max_tokens": tokens, "grammar": grammar, "logprobs": True, "cache_prompt": True, "id_slot": 1})
+        choice = self._ask(body)["choices"][0]
+        sure = math.exp(sum(float(t.get("logprob", 0.0)) for t in (choice.get("logprobs") or {}).get("content") or []))
+        return choice["message"]["content"].strip(), sure
+
     def decide(self, goal: str, title: str, text: str, buttons: list[str]) -> Choice:
         t0 = time.perf_counter()
         buttons = list(dict.fromkeys(b[:60] for b in buttons))[:MAX_BUTTONS]
@@ -232,14 +251,17 @@ class FastBrain:
             "response_format": {"type": "json_schema", "json_schema": {"name": "dec", "strict": True, "schema": schema}},
             "logprobs": True,
             "cache_prompt": True,
+            "id_slot": 0,
         })
+        return parse_response(self._ask(body), goal, title, text, buttons, (time.perf_counter() - t0) * 1000)
+
+    def _ask(self, body: str) -> dict:
         with self.lock:
             self.rest()
             for last in (False, True):
                 try:
                     self.line.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
-                    resp = json.loads(self.line.getresponse().read())
-                    return parse_response(resp, goal, title, text, buttons, (time.perf_counter() - t0) * 1000)
+                    return json.loads(self.line.getresponse().read())
                 except (ConnectionError, http.client.HTTPException) as exc:
                     if not last and self.proc is not None and self.proc.poll() is None and self.line is not None:
                         self.line.close()
@@ -249,4 +271,4 @@ class FastBrain:
                 except (OSError, ValueError, KeyError, AttributeError) as exc:
                     self.stop()
                     raise RuntimeError(f"the fast local reasoner stopped ({type(exc).__name__})") from exc
-        return Choice("unsure", -1, None, 0.0, (time.perf_counter() - t0) * 1000)
+        raise RuntimeError("the fast local reasoner did not answer")

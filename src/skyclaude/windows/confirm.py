@@ -49,8 +49,8 @@ def dismiss() -> None:
 
 
 def make_confirm(monitor=None):
-    async def confirm(cmd, verdict) -> bool:
-        text = f"{verdict.reason}\n\nSkyClaude stopped before this step: {cmd.raw[:300]}\n\nMust SkyClaude do it?"
+    async def confirm(cmd, verdict, hint="") -> bool:
+        text = f"{verdict.reason}\n\nSkyClaude stopped before this step: {cmd.raw[:300]}\n\nMust SkyClaude do it? {hint}"
         if monitor is not None:
             monitor.paused = True  # answering is not an interruption; Esc twice still counts
         start = time.monotonic()

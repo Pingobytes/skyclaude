@@ -12,6 +12,7 @@ from . import everyday, hands, places
 from .commands import WINDOW_WORDS, Command, parse_line
 from .decide.local import RISKY
 from .desktop import apps as _apps
+from .short import SAY
 
 # Words that are said and mean nothing: "so can you, um... open up Chrome".
 VERBATIM = re.compile(r"\b(?:type|write|dictate|enter|say|reply|remind|note)\b", re.I)  # here every word counts
@@ -133,6 +134,7 @@ class InstantLane:
         self.now = hands.State  # hands.py: numbers on the screen, something to repeat, ...
         self.titled = lambda name: False  # is there an open window with this in its title?
         self.buttons = lambda: []  # names of the buttons of the active window
+        self.short = None  # short.py: free words for a small step
         self.tab_app = lambda: ""  # the browser, if the active window has no tabs of its own
 
     def match(self, clause: str, size: tuple[int, int] = (1280, 720)) -> Instant | None:
@@ -182,7 +184,7 @@ class InstantLane:
         return self.place(s)
 
     def place(self, s: str) -> Instant | None:
-        """"go back to small boot racing": a chat, tab or page whose name is a button on the screen."""
+        """"go back to paper boat racing": a chat, tab or page whose name is a button on the screen."""
         m = places.GO.fullmatch(s)
         name = m and places.nearest(m["what"], self.buttons())
         if not name or '"' in name or not harmless([name]) or LOOK_FIRST.search(name):
@@ -270,7 +272,27 @@ class InstantLane:
         ("open chrome" could become "open chrome settings").
         """
         steps, rest = self._split(spoken(text), size, partial)
+        if not steps and rest and not partial and (one := self.free(text, size)) is not None:
+            return [one], ""
         return ([], text) if not steps and rest or steps and CONDITION.match(rest) else (steps, rest)
+
+    def free(self, text: str, size: tuple[int, int]) -> Instant | None:
+        """The whole request is one small step in free words: "the rowing page please", "a bit more"."""
+        if self.short is None:
+            return None
+        s = clean(text)
+        if self.short.sends(text):
+            return Instant(s, parse_line("press return"), True, field=True)
+        step = self.short.step(text)
+        if step.startswith("tap "):
+            name = step[4:]
+            return Instant(s, Command("tap", {"text": name}, f'tap "{name}"')) if harmless([name]) and not LOOK_FIRST.search(name) else None
+        if step.startswith("focus "):
+            title = self.short.title(step)
+            return Instant(s, Command("window", {"action": "focus", "app": title}, f'window focus "{title}"')) if title and '"' not in title else None
+        if step.startswith("volume "):
+            return self.match(f"set the volume to {step[7:]}", size)
+        return self.match(SAY[step], size) if step else None
 
     def tab_in(self, clause: str) -> list[Instant]:
         """"open a new tab in Chrome": go to Chrome, then the key."""
