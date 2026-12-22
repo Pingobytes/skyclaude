@@ -96,11 +96,12 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
     if v == "drag":
         x1, y1 = mapping.to_global(a["x1"], a["y1"])
         x2, y2 = mapping.to_global(a["x2"], a["y2"])
-        evs = [OSEvent("mouse_move", x1, y1, flags=f), OSEvent("mouse_down", x1, y1, flags=f), OSEvent("sleep", ms=50)]
-        steps = 8
+        # The first one can move a file or a window, and the program needs time to see that. More strokes on a canvas do not.
+        hold, steps, gap = (8, 4, 4) if a.get("stroke") else (50, 8, 12)
+        evs = [OSEvent("mouse_move", x1, y1, flags=f), OSEvent("mouse_down", x1, y1, flags=f), OSEvent("sleep", ms=hold)]
         for i in range(1, steps + 1):
             evs.append(OSEvent("mouse_drag", x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, flags=f))
-            evs.append(OSEvent("sleep", ms=12))
+            evs.append(OSEvent("sleep", ms=gap))
         evs.append(OSEvent("mouse_up", x2, y2, flags=f))
         return evs
 

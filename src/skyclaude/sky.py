@@ -54,11 +54,16 @@ from .safety import KillSwitch, SafetyGate
 from .safety.gate import Verdict
 from .safety.judge import Judge
 from .short import Short
+from .speak import SPEED, VOICE, Speaker
 from .tasks import TaskStore
 from .telemetry import Telemetry
 
 system = part("system")
 ARRIVAL_S = 6.0  # how long typed text waits for the window of a program that starts
+REACTED = 0.12  # so much of the screen changed: a new page or window, not only the button that you pressed
+GIVE_UP_S = 1.5  # a still screen that does not have the text
+BLINK = 6  # cells of the small picture: a text cursor that blinks changes 1 to 4 of them, a new button about 10 or more
+SURE_S = 0.35  # the program normally names its buttons in 0.03 to 0.2 s
 CHAIN_STEP_S = 4.0  # how long one button of a chain may take to appear
 SKY_PROMPT = """
 You work in SkyClaude, with live video of the screen. Extra commands, faster than the ones above:
@@ -128,6 +133,9 @@ WAKE = re.compile(rf"^\W*(?:(?:hey|hay|hi|hello|ok|okay|yo)?\W*{NAME}[\s,.:!?]*)
 # Also in the middle, after other talk or the sound of a film: then the greeting must be there.
 WAKE_LATER = re.compile(rf".*\b(?:hey|okay|ok)\W+(?:{NAME}[\s,.:!?]*)+", re.I | re.S)
 NAME_WAITS_S = 8.0  # "Hey Claude." and then a pause: the next sentence is for SkyClaude
+HUSH = re.compile(r"^\W*(?:(?:please|can you|could you|ok|okay|just|oh|now)\W+)*(?:be quiet|quiet|shut up|shush|hush|stop (?:talking|speaking|reading))(?:\W+(?:please|now|claude))*\W*$", re.I)
+VOICE_SWITCH = re.compile(r"^\W*(?:(?:please|can you|could you|ok|okay|just|and)\W+)*(?:(?P<off>(?:turn|switch) (?:off your voice|your voice off)|(?:don'?t|do not) (?:talk|speak)(?: to me)?(?: any ?more)?|mute yourself|no more talking)|"
+                          r"(?P<on>(?:turn|switch) (?:on your voice|your voice (?:back )?on)|(?:talk|speak) to me(?: again)?|unmute yourself|(?:start talking|you can talk)(?: again)?))(?:\W+(?:please|now))*\W*$", re.I)
 STOP = re.compile(r"^\W*(?:please\s+)?(?:stop|cancel|never\s?mind|abort)(?:\s+(?:that|it|now|please))*\W*$", re.I)
 # Orders inside a dictation. "A new line of shoes" is text, "New line." is an order.
 SPOKEN = re.compile(r"(?:^|(?<=[.,!?;:])\s*|(?<!\ba)(?<!\bthe)(?<!\bthis)(?<!\bour)(?<!\byour)(?<!\bmy)\s+)\b((?i:new line|new paragraph|scratch that|(?:stop|end) (?:the )?(?:dictation|dictating)))\b(?=\s*(?:[.,!?;]|$|[A-Z]))[.,!?;]*\s*")
@@ -148,7 +156,7 @@ def invented(text: str, seconds: float) -> bool:
 
 def enable_commands() -> None:
     commands.sky_enabled = True
-    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set", "pick", "keep"})
+    commands.MUTATING.update({"open", "when", "chase", "window", "tap", "system", "choose", "set", "pick", "keep", "picture"})
 
 
 def user_rules(path: Path = RULES) -> str:
@@ -322,6 +330,10 @@ def show_clicks(backend) -> None:
     backend.click_at, backend.post = click_at, post_event
 
 
+NOT_TAKEN = ("the active program did not take the drawing. It waits on the clipboard for 20 s: click into the drawing area, then press ctrl+v. If that brings nothing, "
+             "this program takes no pictures: use another one, or press ctrl+t in the browser and type the drawing as a data:image/svg+xml address")
+
+
 class SkyExecutor(Executor):
     def __init__(self, backend, clock, killswitch, live, video, index: apps.AppIndex):
         super().__init__(backend, clock, killswitch, live=live)
@@ -365,6 +377,11 @@ class SkyExecutor(Executor):
             return await self._quick_click(cmd, frame)
         if cmd.verb in {"type", "press"}:
             await self._arrival()
+        if cmd.verb == "wait" and self.live and not self.exact_wait and not self.held.keys and not self.held.button:
+            await self._wait(cmd.args["ms"] / 1000)
+            res = ExecResult(cmd, posted_t=self.clock.now(), injected=True)
+            res.error = "stopped by kill switch" if self.killswitch.stopped else None
+            return res
         if cmd.verb not in commands.SKY_VERBS:
             return await super().execute(cmd, frame)
         res = ExecResult(cmd)
@@ -375,6 +392,22 @@ class SkyExecutor(Executor):
             res.error = str(exc) or type(exc).__name__
         res.posted_t = self.clock.now()
         return res
+
+    exact_wait = False  # the user named a time: "wait ten seconds, then ..."
+
+    async def _wait(self, limit_s: float) -> None:
+        """Claude only guesses how long a page or a window needs. Go on when a large part of the screen has changed since the
+        last step and is still; the longer the guess, the longer it must be still. If little changed, wait to the end."""
+        now, video = time.monotonic(), self.video
+        began, seen, share = (self.last_action or (now, now))[0], 0, 0.0
+        quiet = max(0.4, 0.35 * limit_s)
+        while (left := now + limit_s - time.monotonic()) > 0 and not self.should_stop():
+            for n, t, mask in list(getattr(video, "changes", ())):
+                if n > seen and t >= began:
+                    seen, share = n, share + mask.histogram()[255] / (mask.width * mask.height)
+            if share >= REACTED and video.quiet_for() >= quiet:
+                return
+            await asyncio.sleep(min(left, 0.01))
 
     async def _quick_click(self, cmd: Command, frame) -> ExecResult:
         """The normal click, without the pauses of a careful hand: 20 ms instead of 100."""
@@ -490,6 +523,8 @@ class SkyExecutor(Executor):
                     break
                 if len(found) > 1 and self.video.quiet_for() >= 0.3:
                     break  # a still screen with more than one: waiting does not help
+                if ready and not found and self._still_for() >= GIVE_UP_S and time.monotonic() - max(clicked, (self.last_action or (0, 0))[1], (self.opened or (0,))[0] + 3) >= GIVE_UP_S:
+                    break  # nothing is on its way
                 mark, pause = self.video.changed_at, time.monotonic() + (0.03 if ready else 0.004)
                 while self.video.changed_at == mark and time.monotonic() < pause:
                     await asyncio.sleep(0.003)
@@ -508,10 +543,39 @@ class SkyExecutor(Executor):
 
     taps = 0  # clicks of the last chain
 
+    def _still_for(self) -> float:
+        """Seconds since the last change that was more than the blinking text cursor."""
+        changes = getattr(self.video, "changes", None)
+        if not changes:
+            return self.video.quiet_for()
+        big = next((t for _n, t, mask in reversed(list(changes)) if mask.histogram()[255] > BLINK), None)
+        return time.monotonic() - (list(changes)[0][1] if big is None else big)
+
     async def _places(self, text: str) -> tuple[list, float]:
-        if self.names is not None and (named := await asyncio.to_thread(self._sure, text)):
-            return named, time.monotonic()
-        found, seen = await self.video.eyes.find(text)
+        find = None
+        while self.names is not None:
+            # The program knows its buttons best. While it is busy, or while the page is still coming, the picture is read, too (0.1 to 3 s),
+            # and the first clear answer counts.
+            sure = asyncio.ensure_future(asyncio.to_thread(self._sure, text))
+            sure.add_done_callback(lambda t: t.cancelled() or t.exception())
+            await asyncio.wait([sure], timeout=SURE_S)
+            if sure.done() and (named := sure.result()):
+                return named, time.monotonic()
+            if find is None:
+                find = asyncio.ensure_future(self.video.eyes.find(text))
+                find.add_done_callback(lambda t: t.cancelled() or t.exception())
+            if not sure.done():
+                await asyncio.wait([sure, find], return_when=asyncio.FIRST_COMPLETED)
+                if not sure.done() and (find.exception() is not None or len(find.result()[0]) != 1):
+                    await asyncio.wait([sure])
+                if sure.done() and (named := sure.result()):
+                    return named, time.monotonic()
+            if find.done() or (await asyncio.wait([find], timeout=0.1))[0]:
+                break
+        try:
+            found, seen = await (find or self.video.eyes.find(text))
+        except asyncio.TimeoutError:  # the text reader is busy; the program can still know the name
+            found, seen = [], 0.0
         if found:  # our own terminal can show the same words
             over = [await asyncio.to_thread(kwin.window_at, *self._global(x + w / 2, y + h / 2)) for x, y, w, h in found]
             found = [f for f, o in zip(found, over) if not (o and o["pid"] in OWN)]
@@ -809,6 +873,26 @@ class SkyExecutor(Executor):
     async def _settle(self, cmd: Command, frame) -> None:
         if self.live:
             await settle(self.video, cmd.args["ms"] / 1000, lambda: self.hurry or self.should_stop(), self.last_action)
+
+    TAKE_S = 2.0  # a program shows a pasted picture in this time
+
+    async def _picture(self, cmd: Command, frame) -> None:
+        """The drawing goes to the active program as Ctrl+V. The old clipboard comes back later."""
+        from . import picture
+        from .sky_live import same_picture
+
+        png = await asyncio.to_thread(picture.render, cmd.args["svg"])
+        if not self.live:
+            return
+        if self.should_stop():
+            raise RuntimeError("stopped")
+        ring = self.video.ring
+        before, end = ring.newest(), time.monotonic() + self.TAKE_S
+        await asyncio.to_thread(self.backend.paste_picture, png)
+        while before is not None and await asyncio.to_thread(same_picture, before, ring.newest()):
+            if time.monotonic() > end:
+                raise RuntimeError(NOT_TAKEN)
+            await asyncio.sleep(0.05)
 
     async def _window(self, cmd: Command, frame) -> None:
         text = cmd.args["app"]
@@ -1261,9 +1345,40 @@ class Session:
         self.exit = asyncio.Event()
         self.brain: SkyBrain | None = None
         self.task: asyncio.Task | None = None
-        self.history: deque[str] = deque(maxlen=5)  # so that "bigger" or "the other one" has a meaning
+        self.history: deque[tuple[str, str, str]] = deque(maxlen=20)  # (request, steps, result), so that "bigger" or "the music again" has a meaning
+        self.voice = Speaker(on=getattr(cfg, "speak", False) and live, voice=getattr(cfg, "speak_voice", VOICE), speed=getattr(cfg, "speak_speed", SPEED), out=self.out)
         self.active_at = float("-inf")
         self.video = self.backend = self.monitor = self.tele = self.tasks = None
+
+    FULL = 4  # requests with all their steps; of the older ones only what came out
+
+    def remember(self, text: str, steps: list[str], status: str = "done", summary: str = "") -> None:
+        did = "; ".join(steps[-8:])
+        self.history.append((text[-300:], did if len(did) < 500 else f"{did[:250]} ... {did[-200:]}", f"{status}{f': {summary}' if summary else ''}"))
+
+    def past(self) -> str:
+        """Earlier requests for Claude, oldest first."""
+        old = len(self.history) - self.FULL
+        return " || ".join(f"{text!r} -> {end}" if i < old and end != "done" else f"{text!r}: {steps or 'nothing'} -> {end}" for i, (text, steps, end) in enumerate(self.history))
+
+    def speak(self, text: str, now: bool = False) -> None:
+        voice = getattr(self, "voice", None)
+        if voice is not None:
+            voice.say(text, now=now)
+
+    def hush(self) -> bool:
+        voice = getattr(self, "voice", None)
+        return voice is not None and voice.hush()
+
+    def voice_on(self, on: bool, tell_window: bool = True) -> None:
+        """Read answers aloud or not."""
+        if (voice := getattr(self, "voice", None)) is None:
+            return
+        voice.on = on
+        if not on:
+            voice.hush()
+        if tell_window and os.environ.get("SKYCLAUDE_APP"):
+            print("@speak " + ("on" if on else "off"), flush=True)
 
     async def start(self) -> None:
         from .act.interrupt import UserInputMonitor
@@ -1377,6 +1492,7 @@ class Session:
                     self.short.did(step.command.raw)
             told = step.command.args["text"] if step.command.verb == "say" else self.executor.answer
             if told and self.live and not res.error:
+                self.speak(told)
                 self.told = asyncio.ensure_future(notify(told))
         finally:
             OWN_REQUEST.reset(mark)
@@ -1396,6 +1512,8 @@ class Session:
         self.question, self.question_t = asyncio.get_running_loop().create_future(), time.monotonic()
         self.voice_yes = self.gate.rule_check(cmd) is None  # a command that can delete files needs your hand
         hint = 'Click, or say "do it" or "no".' if self.voice_yes else 'Click "Do it" to allow it. You can say "no".'
+        self.speak(f"{verdict.reason} {'Say do it, or no.' if self.voice_yes else 'Please click, or say no.'}", now=True)
+        show_state("ask", "I need your answer")
         spoken, box = self.question, asyncio.ensure_future(self._box(cmd, verdict, hint))
         try:
             await asyncio.wait({spoken, box}, return_when=asyncio.FIRST_COMPLETED)
@@ -1408,6 +1526,7 @@ class Session:
             return spoken.result()
         finally:
             self.question = None
+            show_state("work" if self.busy else "idle")
             box.cancel()
 
     def answers(self, words: str, began: float) -> bool | None:
@@ -1514,7 +1633,7 @@ class Session:
                 stale = self.tasks.active()
                 if stale is not None:
                     self.tasks.done(stale.id)
-                brain.base_hints = (["Earlier requests, oldest first: " + " || ".join(self.history)] if self.history else []) \
+                brain.base_hints = (["Earlier requests, oldest first: " + self.past()] if self.history else []) \
                     + (["Already done: " + "; ".join(done)] if done else [])
                 if done:
                     await settle(self.video, 1.5, self.executor.should_stop, self.executor.last_action)
@@ -1526,8 +1645,7 @@ class Session:
                 if active is not None:
                     self.tasks.done(active.id)
                 if hold is None or hold.is_set():  # a withdrawn guess is not history
-                    did = "; ".join((done + brain.confirmed)[-8:])
-                    self.history.append(f"{text!r}: {did or 'nothing'} -> {status}")
+                    self.remember(text, done + brain.confirmed, status)
                     self.active_at = time.monotonic()
                 if self.brain is brain:
                     self.brain = None
@@ -1546,12 +1664,13 @@ class Session:
 
     def note(self, text: str, done: list[str]) -> None:
         """Remember a request that needed no model."""
-        self.history.append(f"{text!r}: {'; '.join(done)}")
+        self.remember(text, done)
         self.active_at = time.monotonic()
 
     def stop_task(self) -> None:
         """"stop" ends the running task at once. The session stays ready."""
         self.hands.stop()
+        self.hush()
         self.cancel()
         self.out("stopped the task")
 
@@ -1577,6 +1696,7 @@ class Session:
         from .providers._http import aclose_all
 
         self.cancel()
+        await self.voice.aclose()
         if self.task is not None:
             await asyncio.gather(self.task, return_exceptions=True)
         if self.backend is not None and hasattr(self.backend, "close") and hasattr(self, "executor"):
@@ -1671,6 +1791,11 @@ class Listener:
             return None
         if not silent and (STOP.match(body) or TAKE_BACK.match(body)):
             return ""  # "stop" can become "stop the music"
+        if HUSH.match(body) or (switch := VOICE_SWITCH.match(body)):
+            if silent and not self.stopped:
+                self.stopped = True
+                self.s.hush() if HUSH.match(body) else self.s.voice_on(bool(switch["on"]))
+            return ""
         if STOP.match(body):
             if not self.stopped:
                 self.stopped = True
@@ -1785,6 +1910,16 @@ class Listener:
 
     began = 0.0  # when you began this sentence
 
+    def own_voice(self, text: str) -> bool:
+        """SkyClaude hears itself from the loudspeakers. If these are other words, you talk: then it is quiet."""
+        voice = getattr(self.s, "voice", None)
+        if voice is None or not re.search(r"\w", text):
+            return False
+        if voice.echo(text):
+            return True
+        voice.hush()
+        return False
+
     def answer(self, body: str) -> bool | None:
         own = getattr(self.s, "answers", None)
         return own(body, self.began) if own is not None else None
@@ -1848,6 +1983,7 @@ class Listener:
                 self.late.cancel()
 
     async def _run(self, chunks) -> None:
+        from .audio.clean import HighPass
         from .audio.vad import EnergyVAD
 
         vad, last, checked, paused = None, 0.0, 0.0, False
@@ -1879,6 +2015,8 @@ class Listener:
                 return  # a video talks, or it is too early to know
             text = await recognize(pcm, rate)
             if invented(text, len(pcm) / 2 / rate):
+                return
+            if self.own_voice(text):
                 return
             tell("words", text)
             if pause:
@@ -1924,9 +2062,10 @@ class Listener:
 
         async for pcm, rate in chunks:
             if vad is None:
-                vad = EnergyVAD(rate=rate)
+                vad, clean = EnergyVAD(rate=rate), HighPass(rate)
                 if hasattr(vad, "hangover_ms"):
                     vad.hangover_ms = self.HANGOVER_MS
+            pcm = clean(pcm)
             if (quick := getattr(self.s, "quick", None)) is not None and quick.heard(pcm, rate):
                 vad.drop()  # you hold a quick write key: these words are text, not a request
                 continue
@@ -1945,6 +2084,9 @@ class Listener:
                     continue  # nobody sits at this computer
                 if ev.kind == "start":
                     self.began = now
+                    if (voice := getattr(self.s, "voice", None)) is not None:
+                        voice.user_talks()
+                        voice.warm()
                     tell("hearing")
                     if (ready := getattr(getattr(self.s, "brain", None), "_read_names", None)) is not None:
                         ready()  # the buttons are known before you finish the sentence
@@ -1986,7 +2128,7 @@ class Listener:
                         continue
                     text = known[1] if paused and known[0] == pauses and known[1] else await recognize(ev.pcm, rate)
                     await self.think(text)
-                    if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate):
+                    if not re.search(r"\w", text) or invented(text, len(ev.pcm) / 2 / rate) or self.own_voice(text):
                         self.withdraw()
                         tell("nothing")
                         continue
@@ -2020,6 +2162,17 @@ class Listener:
                     await self.finish(rest, text)
         if self.late is not None:
             await asyncio.gather(self.late, return_exceptions=True)
+
+
+_state = [""]
+
+
+def show_state(name: str, text: str = "") -> None:
+    """For the round button: idle, think, work, watch, ask, slow or stuck, and a few words about it."""
+    line = f"@state {name} {' '.join(text.split())[:160]}".rstrip()
+    if os.environ.get("SKYCLAUDE_APP") and line != _state[0]:
+        _state[0] = line
+        print(line, flush=True)
 
 
 def tell(what: str, text: str = "") -> None:
@@ -2108,6 +2261,9 @@ async def typed(session: Session, loop, voice: Callable | None = None) -> None:
         wrong = COMMAND_LINE.match(text)
         if text.startswith("@button "):  # where the round button is: "x y size"
             BUTTON[:] = [float(v) for v in text.split()[1:4]]
+            continue
+        if text.startswith("@speak "):
+            session.voice_on(text.endswith("on"), tell_window=False)
             continue
         if text.startswith("@voice ") or (wrong and "--voice" in wrong[1]):
             if voice is not None:

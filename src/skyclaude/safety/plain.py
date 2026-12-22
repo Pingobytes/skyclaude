@@ -14,7 +14,7 @@ CHOICES = {"check box", "radio button", "switch", "toggle button", "radio menu i
 HARMLESS = re.compile(
     r"(?:(?:go )?(?:next|back|forward|previous)(?: (?:page|month|year|step|day|week))?|(?:show|view|see|hide|less|more)(?: (?:more|less|all|details|options|info))?|"
     r"(?:more )?(?:details|options|information|info|tools|filters?)|search|find|filter|sort(?: by [\w ]{2,20})?|expand(?: all)?|collapse(?: all)?|"
-    r"zoom (?:in|out)|increase|decrease|plus|minus|add (?:[\w .'-]{1,40} )?to (?:cart|basket|bag)|cancel|go back|not now|later|skip|undo|redo|refresh|reload|help|about|home|menu|"
+    r"zoom (?:in|out)|increase|decrease|plus|minus|add (?:[\w .'-]{1,40} )?to (?:cart|basket|bag)|cancel|go back|not now|later|skip|undo|redo|play(?: all)?|pause|shuffle|mute|full ?screen|exit full ?screen|refresh|reload|help|about|home|menu|"
     r"overview|settings|preferences|contents|notifications|inbox|calendar|contacts|downloads|history|library|dashboard|members|reports|general|appearance|"
     r"profile|messages|files|photos|notes|tasks|search tabs|new tab|minimi[sz]e|maximi[sz]e|restore|"
     r"[-+−–×÷*/=.,%()<>‹›«»]|\d{1,4}|[a-z]|one|two|three|four|five|six|seven|eight|nine|zero|add|subtract|multiply|divide|equals|decimal point|percentage|clear|all clear)",
@@ -81,3 +81,37 @@ ENGLISH = re.compile(
     r"january|february|march|april|may|june|july|august|september|october|november|december|"
     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|male|female|other|none|bold|italic|underline|case|word|words|wrap|grid|list|month|week|day|"
     r"gift|window|seat|aisle|vegetarian|vegan|standard|economy|adult|child|children|alerts?|reminders?|done|completed|email|phone|text|size|dark|light)\b", re.I)
+
+
+# ------------------------------------------------------------------ steps that are no click on a button
+BROWSER = re.compile(r"\b(?:chrome|chromium|firefox|brave|edge|vivaldi|opera|librewolf|falkon|zen)\b", re.I)
+PAINT = re.compile(r"pinta|krita|gimp|kolourpaint|inkscape|mypaint|mspaint|drawing|xournal", re.I)
+FILES = re.compile(r"dolphin|nautilus|nemo|thunar|pcmanfm|krusader|explorer|plasmashell|desktop|files?\b|folder|trash|drive|dropbox", re.I)
+ADDRESS_LINE = re.compile(r"press (?:ctrl|control)\+[tl]", re.I)
+SCHEME = re.compile(r"^\s*(?!https?:)[a-z][a-z+.-]*:(?!\d)", re.I)  # javascript:, data:, file:
+
+
+def in_browser(window: str) -> bool:
+    """window: "app title". The app itself, or a title that ends with the name of a browser."""
+    app, _, title = window.partition(" ")
+    return bool(BROWSER.search(app.replace(".", " ").replace("-", " ").replace("_", " ")) or BROWSER.search(re.split(r" [-–—] ", title)[-1]))
+
+
+def own_words(text: str, request: str) -> bool:
+    """You said each of these words yourself, so to look them up gives nothing away: "find cheap flights to Rome" and "cheap flights rome"."""
+    said = set(re.findall(r"\w+", request.lower()))
+    typed = re.findall(r"\w+", text.lower())
+    return bool(typed) and not SCHEME.search(text) and all(w in said or w in {"http", "https", "www"} for w in typed)
+
+
+def in_paint(verb: str, raw: str, window: str) -> bool:
+    """A stroke, a tool letter or a size in a paint program. Each of them can be undone."""
+    if not PAINT.search(window.partition(" ")[0]):
+        return False
+    return verb == "drag" or bool(re.fullmatch(r"press [a-z]", raw)) or bool(re.fullmatch(r'type "#?(?=[\w.,]*\d)[\da-fA-F.,]{1,9}%?(?:\\n)?"', raw))
+
+
+def closes_tab(raw: str, before: list[str], request: str, window: str) -> bool:
+    """"Close this tab": one tab, and ctrl+shift+t brings it back."""
+    return bool(re.fullmatch(r"press (?:ctrl|control)\+w", raw, re.I)) and raw not in before and in_browser(window) \
+        and bool(re.search(r"\bclose\b", request, re.I)) and bool(re.search(r"\btabs?\b", request, re.I)) and not NEGATED.search(request)

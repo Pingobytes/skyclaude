@@ -24,7 +24,7 @@ from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH"}
 PLAN_SOURCES = {None, "none", "oauth"}  # anything else is a billed API key
-REPLY_TIMEOUT_S = 60.0
+REPLY_TIMEOUT_S = 30.0  # without any sign of life; the words of a long answer come one by one
 LINE_LIMIT = 16 * 1024 * 1024
 # Haiku thinks before each answer, which costs seconds; it accepts "disabled". Sonnet since 5.5 answers it with an error 400 and
 # the whole first request had to run again (+0.7 s): there --effort low is all that can be done.

@@ -71,11 +71,23 @@ The round button in the corner:
 | Gray | The microphone is off |
 | Red | It listens. The ring gets thicker while it hears you |
 | Blue | Claude works. It still listens, and new words join the task |
+| Blue with a turning ring | Claude thinks. After 3 s the button counts the seconds |
+| Blue with an eye | It waits for something on the screen |
+| Orange with "?" | It needs an answer from you |
+| Orange with "!" | It is stuck, or Claude does not answer. A short text next to the button says why |
 
 - **Click** it to switch the microphone on or off.
 - **Drag** it to another place.
-- **Right-click** it to open the window (type requests, see details), stop a task or quit.
+- **Right-click** it to open the window (type requests, see details), stop a task, switch the voice off or quit.
 - Press **Esc twice** to stop everything at once.
+
+### It talks back
+
+SkyClaude says its answers, questions and results aloud. It stops as soon as you speak.
+
+- Say **"be quiet"** to stop this answer. Say **"don't talk"** to switch the voice off, and **"talk to me again"** to switch it on. The window has a check box for it, too.
+- On Linux it uses the Kokoro voice of the claude-voice service if that runs (the sound begins after about 0.1 s), else `spd-say`. On Windows it uses the voice of Windows; this is not tested yet. No text is sent anywhere for this.
+- With loudspeakers, the microphone hears the voice too. SkyClaude compares the words and drops its own.
 
 ### Quick write: hold a key and talk
 
@@ -113,7 +125,10 @@ Open the window. **Check for updates** looks on GitHub and then becomes **Update
 - **Short requests (Linux).** You can say less: a part of the name of a page, a chat or a tab on the screen ("paper boat racing"), "a bit more" after a scroll or a volume step, "make that sixty", or "just send it" after SkyClaude typed a text. With the optional short mind (see below), loose sentences such as "can you go to the night sky one" also run on this computer.
 - **Everything else goes to Claude**, which sees the screen about every 0.7 s and clicks, types and checks the result.
 - **Talk that is not for it.** Small talk is dropped on this computer. Sound that your speakers play (a video) is recognized by its loudness curve and dropped. Claude ignores the rest if it asks for nothing.
-- **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter.
+- **Noise.** A small neural network (Silero) decides what is speech, so a loud hum does not matter. A filter takes out the rumble below 90 Hz that many microphone inputs have. In a test with 120 sentences and such a rumble, it raised the number of right sentences from 96 to 103, and from 93 to 97 with a quieter voice.
+- **Hard tasks.** If you are not happy with a result, or if two steps in a row bring nothing, Claude first makes a plan with other ways. After four it tells you that it is stuck and asks. It remembers your last 20 requests, so "turn it back on" works.
+- **No idle waits.** Claude guesses how long a page needs ("wait 2 seconds"). SkyClaude goes on as soon as a large part of the screen has changed and is still. If you name a time ("wait ten seconds"), it waits exactly that long. On Windows it always waits to the end. Several strokes on a canvas go about three times as fast as before. In a test with ten small tasks and fixed answers in place of Claude, the steps took about 10 s (three runs: 9.3 to 10.7 s) instead of 23 s (one run).
+- **Drawings.** "Draw a cat with a hat" becomes one picture that Claude writes and pastes into the paint program, not hundreds of mouse strokes. It needs Chrome or Chromium on Linux.
 - **Reflexes.** "Close every pop-up" becomes a local rule that reacts in about 0.1 s. It knows the usual ways to say no ("Not now", "Skip", "Reject all"). If a small new window has no such button, it closes it with the X after 0.25 s. Before each click it asks the program which button is there now. In the last tests, 419 of 420 pop-ups with texts that Claude had not seen were closed, 412 of them within 0.4 s, and none was accepted. It leaves windows that you opened, that have a text field, or that belong to the system. Pop-ups inside a web page without a known button still need Claude (about 3 s). Closing with the X: Linux only.
 - **Many fast clicks (Linux).** "Click each target as soon as it appears": Claude shows one example, then this computer finds and clicks everything with the same color and shape, about 10 times a second. For things that are not one plain color there is an optional small vision model (see below), about 5 times a second.
 - **Memory.** A finished request runs from memory the next time, and Claude only checks the result. It also knows the request with other words in it: after "search for cats in Spotify" it can do "look for the Beatles in Spotify".
@@ -150,7 +165,7 @@ It can only choose from a fixed list: a page, chat or tab that is on the screen 
 
 ## Safety and privacy
 
-**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. If a page only asks again what you said already ("Apply the changes?" after "Save changes"), SkyClaude presses yes. If that question has any new word or number ("to all 14 teams?", "cannot be undone"), Claude reads it first. It asks you, in plain words, only if a step would:
+**It just does it.** SkyClaude does not ask before normal steps, also not before it sends the message that you asked for. A click on something clearly harmless (a text field, a tab, "Next") runs at once, because the program itself says what it is. So does a button that you named ("... and archive it"), if it does not pay, delete, share or agree to something. A second, fast model (Haiku) looks at each other step that could matter. If it finds a button harmless, that answer counts for 30 days for the same button in the same, unchanged window. It is never kept for a button that can pay, send, delete, confirm or share. If a page only asks again what you said already ("Apply the changes?" after "Save changes"), SkyClaude presses yes. If that question has any new word or number ("to all 14 teams?", "cannot be undone"), Claude reads it first. Some steps that are no click on a button need no question either: strokes in a paint program, closing one browser tab when you asked for it, and a search in the address line if you said each of its words yourself. It asks you, in plain words, only if a step would:
 
 - pay, buy or agree to a contract (always)
 - give away passwords, keys or private data
@@ -196,6 +211,9 @@ stt = "whisper:mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 wake_word = false                          # true: only sentences that start with "Claude"
 learn = true                               # remember finished requests
 first_step = true                          # click a button that clearly fits before Claude looks
+speak = true                               # say the answers aloud
+speak_voice = "af_heart"                   # a Kokoro voice
+speak_speed = 1.12
 ```
 
 Opus is the fastest choice if your plan has room for it. Sonnet 5.6 thinks silently before almost every answer, and Claude Code cannot

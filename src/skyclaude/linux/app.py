@@ -1,6 +1,7 @@
 """The SkyClaude app: a round button in the corner, and a window behind it. On Linux it
 runs in the system Python (PySide6), on Windows in the one of SkyClaude. The button is gray when the microphone is off, red
-when it listens and blue while Claude works. A click switches the microphone.
+when it listens and blue while Claude works: a ring turns around it, and after 3 seconds it shows how
+long this step takes. Orange: it is stuck, or it needs your answer. A click switches the microphone.
 
 usage: app.py COMMAND [ARGS...]   the command that starts SkyClaude. It gets typed
 requests on stdin and reports on stdout; lines with @ are for this window.
@@ -24,9 +25,13 @@ SAY = "Just say what you want, or type it here."
 CONFIG = Path.home() / ".config/skyclaude"
 MIC_OFF = CONFIG / "microphone-off"  # exists if you switched the microphone off
 PLACE = CONFIG / "button-place"  # where you dragged the button
+SPEAK_OFF = CONFIG / "speak-off"  # exists if SkyClaude must not read its answers aloud
 AUTO_UPDATE = CONFIG / "auto-update"  # exists if SkyClaude updates by itself (update.py)
 CHECK_EVERY_MS = 6 * 3600 * 1000
-GRAY, RED, BLUE = "#7d8590", "#e5383b", "#1f6feb"
+GRAY, RED, BLUE, ORANGE = "#7d8590", "#e5383b", "#1f6feb", "#d9730d"
+TURNS = {"think", "work", "slow"}  # the ring turns
+TROUBLE = {"stuck", "ask"}
+COUNT_FROM_S = 3
 SIZE = 60
 PLATFORM = os.environ.get("QT_QPA_PLATFORM")
 
@@ -55,8 +60,7 @@ def doing(raw):
 
 
 class Button(QtWidgets.QWidget):
-    """Always on top, and it never takes the keyboard. No animation: a moving
-    picture would look like a change on the screen."""
+    """Always on top, and it never takes the keyboard. It is not in the pictures that Claude gets, so the ring may turn."""
 
     clicked = QtCore.Signal()
     menu = QtCore.Signal(QtCore.QPoint)
@@ -72,12 +76,28 @@ class Button(QtWidgets.QWidget):
         self.setFixedSize(SIZE, SIZE)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.color, self.voice, self.waiting, self.grip = GRAY, False, True, None
+        self.state, self.angle = "idle", 0
+        self.since = QtCore.QElapsedTimer()
+        self.timer = QtCore.QTimer(self, interval=50)
+        self.timer.timeout.connect(self.turn)
         self.setAccessibleName("SkyClaude")
 
-    def look(self, color, voice=False, waiting=False):
-        if (color, voice, waiting) != (self.color, self.voice, self.waiting):
-            self.color, self.voice, self.waiting = color, voice, waiting
-            self.update()
+    def look(self, color, voice=False, waiting=False, state="idle"):
+        if (color, voice, waiting, state) == (self.color, self.voice, self.waiting, self.state):
+            return
+        if state != self.state and not {state, self.state} <= {"think", "slow"}:
+            self.since.start()  # "slow" is still the same thinking
+        self.color, self.voice, self.waiting, self.state = color, voice, waiting, state
+        moving = waiting or state in TURNS
+        if moving != self.timer.isActive():
+            self.timer.start() if moving else self.timer.stop()
+        self.setAccessibleName({"idle": "SkyClaude", "think": "SkyClaude thinks", "work": "SkyClaude works", "slow": "Claude is slow", "watch": "SkyClaude watches",
+                                "ask": "SkyClaude needs your answer", "stuck": "SkyClaude is stuck"}.get(state, "SkyClaude"))
+        self.update()
+
+    def turn(self):
+        self.angle = (self.angle + 15) % 360  # once around in 1.2 s
+        self.update()
 
     def place(self):
         screen = QtGui.QGuiApplication.primaryScreen().availableGeometry()
@@ -93,20 +113,49 @@ class Button(QtWidgets.QWidget):
     def paintEvent(self, _ev):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        c = SIZE / 2
-        p.setPen(QtGui.QPen(QtGui.QColor("white"), 5 if self.voice else 2))  # a thick ring: it hears you now
+        c, white = SIZE / 2, QtGui.QColor("white")
+        turning = self.timer.isActive()
+        p.setPen(QtGui.QPen(white, 5 if self.voice else 2) if not turning or self.voice else QtCore.Qt.PenStyle.NoPen)  # a thick ring: it hears you now
         p.setBrush(QtGui.QColor(self.color))
         p.drawEllipse(QtCore.QPointF(c, c), c - 4, c - 4)
-        pen = QtGui.QPen(QtGui.QColor("white"), 2.6)
-        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        if self.waiting or self.color == BLUE:  # three dots: it works
-            p.setPen(QtCore.Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor("white"))
+        if turning and not self.voice:
+            ring = QtCore.QRectF(5, 5, SIZE - 10, SIZE - 10)
+            p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 70), 4))
+            p.drawEllipse(ring)
+            arc = QtGui.QPen(white, 4)
+            arc.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+            p.setPen(arc)
+            p.drawArc(ring, -self.angle * 16, 100 * 16)
+        seconds = self.since.elapsed() // 1000 if self.since.isValid() else 0
+        if self.state in TROUBLE or turning and seconds >= COUNT_FROM_S:
+            font = QtGui.QFont(self.font())
+            font.setBold(True)
+            font.setPixelSize(30 if self.state in TROUBLE else 19)
+            p.setFont(font)
+            p.setPen(white)
+            text = {"stuck": "!", "ask": "?"}.get(self.state) or str(min(seconds, 999))
+            return p.drawText(self.rect(), int(QtCore.Qt.AlignmentFlag.AlignCenter), text)
+        if self.waiting or self.color == BLUE:
+            if self.state == "watch":  # an eye
+                p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+                p.setPen(QtGui.QPen(white, 2.6))
+                eye = QtGui.QPainterPath(QtCore.QPointF(c - 15, c))
+                eye.quadTo(c, c - 17, c + 15, c)
+                eye.quadTo(c, c + 17, c - 15, c)
+                p.drawPath(eye)
+                p.setPen(QtCore.Qt.PenStyle.NoPen)
+                p.setBrush(white)
+                return p.drawEllipse(QtCore.QPointF(c, c), 4.4, 4.4)
+            p.setPen(QtCore.Qt.PenStyle.NoPen)  # three dots: it works
+            p.setBrush(white)
             for dx in (-10, 0, 10):
                 p.drawEllipse(QtCore.QPointF(c + dx, c), 3.2, 3.2)
             return
-        p.setBrush(QtGui.QColor("white"))
+        pen = QtGui.QPen(white, 2.6)
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(white)
         p.drawRoundedRect(QtCore.QRectF(c - 4.5, c - 14, 9, 17), 4.5, 4.5)
         p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
         p.drawArc(QtCore.QRectF(c - 9.5, c - 10, 19, 18), 180 * 16, 180 * 16)
@@ -325,6 +374,11 @@ class App(QtWidgets.QWidget):
         super().__init__()
         self.command, self.ready, self.closing, self.voice, self.last_error = command, False, False, False, ""
         self.busy = self.hearing = False
+        self.state, self.about = "idle", ""
+        self.waits = QtCore.QTimer(self, singleShot=True, interval=1800)  # a quick answer needs no words
+        self.waits.timeout.connect(self.explain)
+        self.over = QtCore.QTimer(self, singleShot=True, interval=60000)  # an old problem is no news
+        self.over.timeout.connect(lambda: self.busy or self.now("idle", ""))
         self.orb = Button()
         self.bubble = Bubble(self.orb)
         self.marks = Marks()
@@ -359,7 +413,10 @@ class App(QtWidgets.QWidget):
         self.halt = self.button("Stop", "media-playback-stop", lambda: self.say("stop"))
         self.more = self.button("Details", "view-list-text", lambda: self.show_log(self.more.isChecked()))
         self.more.setCheckable(True)
-        for b in (self.mic, self.halt):
+        self.loud = QtWidgets.QCheckBox("Speak answers", checked=not SPEAK_OFF.exists())
+        self.loud.setToolTip("SkyClaude reads its answers aloud. Say “be quiet” to stop it once, or “don't talk” to switch it off.")
+        self.loud.toggled.connect(self.speak)
+        for b in (self.mic, self.halt, self.loud):
             line.addWidget(b)
         line.addStretch(1)
         line.addWidget(self.more)
@@ -402,7 +459,39 @@ class App(QtWidgets.QWidget):
     # ------------------------------------------------------------ round button
     def paint(self):
         running = self.child.state() != QtCore.QProcess.ProcessState.NotRunning
-        self.orb.look(BLUE if self.busy else RED if self.voice else GRAY, self.hearing and self.voice, running and not self.ready)
+        state = self.state if self.busy or self.state in TROUBLE else "idle"
+        self.orb.look(ORANGE if state in TROUBLE else BLUE if self.busy else RED if self.voice else GRAY, self.hearing and self.voice, running and not self.ready,
+                      "work" if self.busy and state == "idle" else state)
+
+    def now(self, state, about):
+        """What Claude does at this moment."""
+        self.state, self.about = state, about
+        self.over.start() if state == "stuck" else self.over.stop()
+        self.paint()
+        if state in ("stuck", "slow", "ask"):
+            self.waits.stop()
+            self.explain()
+        elif state == "think":
+            self.waits.start()
+        else:
+            self.waits.stop()
+
+    def explain(self):
+        if self.about:
+            self.bubble.say(self.about + ("…" if self.state in TURNS else ""), 60 if self.state in TROUBLE else 6)
+
+    @staticmethod
+    def speak_file(on):
+        try:
+            CONFIG.mkdir(parents=True, exist_ok=True)
+            SPEAK_OFF.unlink(missing_ok=True) if on else SPEAK_OFF.touch()
+        except OSError:
+            pass  # only the memory for the next start
+
+    def speak(self, on):
+        self.speak_file(on)
+        if self.ready:
+            self.say("@speak on" if on else "@speak off")
 
     def tapped(self):
         if self.child.state() == QtCore.QProcess.ProcessState.NotRunning:
@@ -416,6 +505,10 @@ class App(QtWidgets.QWidget):
         menu.addAction("Open the window", self.open_window)
         if self.busy:
             menu.addAction("Stop this task", lambda: self.say("stop"))
+        loud = menu.addAction("Speak answers")
+        loud.setCheckable(True)
+        loud.setChecked(self.loud.isChecked())
+        loud.toggled.connect(self.loud.setChecked)
         menu.addAction("Check for updates", self.check_updates)
         menu.addAction("Quit SkyClaude", self.quit)
         menu.exec(at)
@@ -635,6 +728,16 @@ class App(QtWidgets.QWidget):
                 self.busy = line.endswith("on")
                 self.paint()
                 continue
+            if line.startswith("@state "):
+                self.now(*(line[7:].split(" ", 1) + [""])[:2])
+                continue
+            if line.startswith("@speak "):  # you said "don't talk"
+                self.loud.blockSignals(True)
+                self.loud.setChecked(line.endswith("on"))
+                self.loud.blockSignals(False)
+                self.speak_file(line.endswith("on"))
+                self.bubble.say("I read my answers aloud." if line.endswith("on") else "I do not talk any more.", 3)
+                continue
             if line.startswith("@marks "):
                 self.marks.put(json.loads(line[7:]))
                 continue
@@ -662,6 +765,8 @@ class App(QtWidgets.QWidget):
                 self.enable()
                 self.paint()
                 self.tell_place()
+                if SPEAK_OFF.exists():
+                    self.say("@speak off")
                 self.status.setText("Ready. " + FIRST + "." if MIC_OFF.exists() else "Almost ready. The microphone starts…")
                 if MIC_OFF.exists():
                     self.bubble.say("SkyClaude is ready. The microphone is off: click the button to talk.", 5)
@@ -704,6 +809,8 @@ class App(QtWidgets.QWidget):
         if self.closing:
             return
         self.ready = self.voice = self.busy = self.hearing = False
+        self.state, self.about = "idle", ""
+        self.waits.stop()
         self.marks.hide()
         self.ear.setText("")
         self.mic.setText("Microphone")

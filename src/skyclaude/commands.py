@@ -44,8 +44,10 @@ VERBS = {
 #   pick N                             press button N of the page part that is not in the picture
 #   keep "click ..." [SECONDS] [at X Y]   this computer keeps clicking things like the one at X Y, or a small local model does it
 #   watch "text"                       live mode: nothing to do until the screen changes
+#   think "what is difficult"          the next answer may take its time
+#   <svg ...> ... </svg>               a drawing, over many lines: it is pasted into the active program (picture.py)
 #   expect "SITUATION" press "MEANING"|nothing|ask   a small local model recognises the situation and presses the button that means this
-SKY_VERBS = {"expect", "open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick", "keep"}
+SKY_VERBS = {"expect", "open", "settle", "when", "chase", "window", "show", "watch", "whenever", "tap", "system", "choose", "set", "pick", "keep", "think", "picture"}
 SHOW_STYLES = {"arrow", "ring", "box"}
 SHOW_COLORS = {"red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "black", "white"}
 MAX_SHOW_S = 300
@@ -236,6 +238,10 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         return Command("system", args, raw, index)
     if verb == "watch":
         return Command("watch", {"text": _unquote(rest)}, raw, index) if rest[:1] in {'"', "'"} else None
+    if verb == "picture":
+        return None  # it begins with <svg (LineParser._draw)
+    if verb == "think":
+        return Command("think", {"text": _unquote(rest)}, raw, index) if rest[:1] in {'"', "'"} else None
     if verb == "settle":
         v = _nums(rest.split() or ["2000"], 1)
         return Command("settle", {"ms": min(max(v[0], 0), MAX_WAIT_MS)}, raw, index) if v else bad("settle needs MS")
@@ -495,6 +501,7 @@ class LineParser:
     in_fence: bool = False
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
+    drawing: list[str] | None = None  # the lines of an <svg> so far
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -518,6 +525,8 @@ class LineParser:
 
     def _line(self, line: str) -> list[Parsed]:
         stripped = line.strip()
+        if sky_enabled and (self.drawing is not None or re.match(r"(?:```\w*\s*)?<svg\b", stripped, re.I)):
+            return self._draw(line)
         if stripped.startswith("```"):
             self.in_fence = not self.in_fence
             rest = stripped.lstrip("`").strip()
@@ -538,6 +547,16 @@ class LineParser:
             return []
         self.count += 1
         return [p]
+
+    def _draw(self, line: str) -> list[Parsed]:
+        """A drawing is one command, however many lines it has."""
+        self.drawing = [*(self.drawing or []), line]
+        if "</svg>" not in line.lower():
+            return []
+        text, self.drawing = "\n".join(self.drawing), None
+        svg = text[text.lower().index("<svg"):text.lower().rindex("</svg>") + 6]
+        self.count += 1
+        return [Command("picture", {"svg": svg}, f"picture ({svg.count('<') - svg.count('</')} shapes)", self.count - 1)]
 
 
 def parse_all(text: str, *, width: int | None = None, height: int | None = None, space: str = PIXELS) -> list[Parsed]:

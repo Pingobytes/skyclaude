@@ -119,7 +119,7 @@ def make(answers, idle=lambda: 99.0):
                       killswitch=sink.killswitch, printer=lambda _m: None, user_idle=idle,
                       config=BrainConfig(dry_run=False, resume_idle_s=0.1, show_events=False))
     brain.video = video
-    brain.open(None, "", SimpleNamespace(history=[]))
+    brain.open(None, "", SimpleNamespace(history=[], past=lambda: "", speak=lambda text, now=False: None))
     brain.talk = Talk(answers)
     brain.judge_ahead = False  # its own tests: test_proof.py
     return brain

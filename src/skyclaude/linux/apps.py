@@ -137,6 +137,10 @@ def window_of(app: App | None, text: str, windows: list[dict]) -> dict | None:
         own = {w["app"].lower(), w["cls"].lower(), w["app"].lower().rsplit(".", 1)[-1]}
         if own & ids or (name and name in own):
             return w
+    if squeezed := re.sub(r"\W", "", raw):  # "T3 Code" is com.t3tools.T3Code
+        for w in windows:
+            if squeezed in {re.sub(r"\W", "", x.lower()) for x in (w["app"], w["cls"], w["app"].rsplit(".", 1)[-1])}:
+                return w
     # Fall back to matching the window title (e.g. a specific browser tab like "YouTube" or "only boat show").
     if raw:
         title_hits = [w for w in windows if raw in w.get("title", "").lower()]

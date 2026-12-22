@@ -100,6 +100,9 @@ class Config:
     # voice
     stt: str = "whisper:mobiuslabsgmbh/faster-whisper-large-v3-turbo"  # on this computer
     partial_every_s: float = 1.0
+    speak: bool = True  # SkyClaude says its answers aloud (speak.py)
+    speak_voice: str = "af_heart"  # a voice of Kokoro, for example am_michael, bf_emma or bm_george
+    speak_speed: float = 1.12
     # Quick write: hold a key alone, talk, let go. "" switches a key off.
     quick_write_key: str = "rightctrl"  # your words go into the text field
     quick_ask_key: str = "rightalt"  # Claude rewrites the selected text as you say, or writes new text

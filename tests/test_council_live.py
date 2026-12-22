@@ -51,6 +51,7 @@ def test_nobody_is_heard_while_the_screen_is_locked(monkeypatch):
             return [SimpleNamespace(kind=kind, pcm=bytes(160000))]
 
     monkeypatch.setattr(vad, "EnergyVAD", Vad)
+    monkeypatch.setattr("skyclaude.audio.clean.HighPass", lambda rate: lambda pcm: pcm)  # the sound is text here
 
     async def talk():
         async def chunks():

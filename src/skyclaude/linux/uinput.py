@@ -212,6 +212,27 @@ class UInputBackend:
         self._refuse_when_locked()
         self._paste(text)
 
+    PICTURE_S = 20.0
+
+    def paste_picture(self, png: bytes) -> None:
+        """A drawing of Claude. It waits on the clipboard for a second Ctrl+V, for example after a click into the right place."""
+        self._refuse_when_locked()
+        saved = _read_clipboard()
+        if saved is not None and saved == getattr(self, "_drawing", None):
+            saved = self._before_drawing  # the drawing before this one
+        self._drawing, self._before_drawing = ("image/png", png), saved
+        _clipboard("wl-copy", "--type", "image/png", data=png)
+        time.sleep(0.15)
+        self._key("control", True)
+        self._tap("v")
+        self._key("control", False)
+
+        def later() -> None:
+            time.sleep(self.PICTURE_S)
+            if _read_clipboard() == ("image/png", png):  # you copied nothing in the meantime
+                self._restore_clipboard_later(saved, 0.0)
+        threading.Thread(target=later, daemon=True).start()
+
     _staged: tuple | None = None  # the clipboard before stage_paste
 
     def stage_paste(self, text: str) -> None:
@@ -310,7 +331,7 @@ class UInputBackend:
             if ev.kind in {"mouse_down", "mouse_up"}:
                 self.mouse.write(e.EV_KEY, self.buttons[ev.button], int(ev.kind == "mouse_down"))
                 self.mouse.syn()
-                time.sleep(0.008)
+                time.sleep(0.004)
         elif ev.kind in {"key_down", "key_up"}:
             self._key(ev.key, ev.kind == "key_down")  # type: ignore[arg-type]
         elif ev.kind == "unicode":

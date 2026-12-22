@@ -300,6 +300,7 @@ def test_unfinished_sentence_waits_and_follow_ups_need_no_name(index, monkeypatc
             return [SimpleNamespace(kind=kind, pcm=bytes(160000))]
 
     monkeypatch.setattr(vad, "EnergyVAD", Vad)
+    monkeypatch.setattr("skyclaude.audio.clean.HighPass", lambda rate: lambda pcm: pcm)
 
     async def talk(ear, *kinds):
         async def chunks():
