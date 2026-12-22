@@ -22,6 +22,7 @@ TROUBLE = re.compile(
     r"sorry|oops|again|please|warning|unsaved|already|but|however|pending|only|almost|sure|will|to be|when|if|unless|before|once|until|soon|waiting|loading|"
     r"saving|sending|offline|limit|full|too|draft|step|next|last)\b|n['’]t\b", re.I)
 COMMITS = re.compile(r"\b(?:apply|save|ok|okay|submit|send|confirm|done|finish|update)\b", re.I)  # a button that still waits to be pressed
+NEXT_STEP = re.compile(r"(?:confirm|verify|next|proceed|finish|complete|submit|activate|accept|agree|continue(?! (?:shopping|browsing|reading)))\b", re.I)
 MANY = 25  # so many new texts are another page: then one word proves nothing
 LONG = 60
 
@@ -43,6 +44,9 @@ def message(before: Seen, after: Seen, button: Item) -> str:
     new = _clean(before, after)
     if new is None:
         return ""
+    had = Counter(i.name for i in before.items)
+    if any(i.role in {"button", "link"} and NEXT_STEP.match(i.name) and not had[i.name] for i in after.items):
+        return ""  # "Thank you! Your place is held. [Confirm place]"
     here = [i.name for i in after.items if abs(i.x - button.x) < 4 and abs(i.y - button.y) < 4 and i.name != button.name]  # "Add to cart" -> "In cart"
     return next((t for t in new + here if len(t) <= LONG and SUCCESS.search(t) and not TROUBLE.search(t)), "")
 

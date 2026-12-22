@@ -1554,6 +1554,7 @@ class Listener:
         self.stopped = False
         self.hold: asyncio.Event | None = None
         self.planned = ""
+        self.last_words: list[str] = []  # of the last recognition while you talked
         self.part, self.written, self.wrote = 0, "", False  # dictation: part of this sentence, its text in the field
 
     def addressed(self, text: str) -> str | None:
@@ -1667,10 +1668,24 @@ class Listener:
             return self.CLOSE_MS  # "twenty" ... "five"
         return self.LISTEN_MS if raws and not rest and all(self.QUICK.match(r) for r in raws) else self.PAUSE_MS
 
-    @staticmethod
-    def _same_words(a: str, b: str) -> bool:
-        norm = lambda s: re.sub(r"[^\w\s]", "", s.lower()).split()  # noqa: E731
-        return bool(a and b) and norm(a) == norm(b)
+    WRITES = re.compile(r"\b(?:writ\w*|sa(?:y|ys|ying)|tell|repl(?:y|ies)|answer|ask|put|message|text|post|search|name|call|title|add)\b|"
+                        r"(?:^|\b(?:you|and|now|just|then|please) )typ(?:e|ing)\b", re.I)
+    FILLER = frozenset("um uh er erm hm hmm mm please just yeah yep okay ok so well basically kinda".split())
+
+    @classmethod
+    def _same_words(cls, a: str, b: str) -> bool:
+        """The same request, except for commas and words like "um" and "please": Claude's running answer is still right."""
+        words = lambda s: re.sub(r"[^\w\s]", "", s.lower()).split()  # noqa: E731
+        x, y = words(a), words(b)
+        if x != y and not cls.WRITES.search(f"{a} {b}"):  # in a text to write, each word counts
+            x, y = ([w for w in t if w not in cls.FILLER] for t in (x, y))
+        return bool(x) and x == y
+
+    def agreed(self, rest: str) -> bool:
+        """You still talk. Two recognitions in a row heard the same beginning: these words will stay."""
+        words = re.sub(r"[^\w\s]", "", rest.lower()).split()
+        was, self.last_words = self.last_words, words
+        return len(was) >= 3 and words[:len(was) - 1] == was[:-1]  # the last word was perhaps only half spoken
 
     def for_claude(self, rest: str) -> bool:
         """False if the whole sentence runs on this computer: then no look must start."""
@@ -1777,11 +1792,13 @@ class Listener:
                     return await self.write(text)
             # A whole sentence and then silence: no need to wait for the end of the pause.
             rest = await self.heard(text, final=bool(pause) and text.rstrip().endswith((".", "!", "?")) and not text.rstrip().endswith("..."), silent=bool(pause))
+            stays = not pause and bool(rest) and self.agreed(rest)
             if rest and len(rest.split()) >= 2 and self.for_claude(rest):
                 if pause:
                     self.speculate(rest)
                 elif (
-                    len(rest.split()) >= 4
+                    stays
+                    and len(rest.split()) >= 4
                     and not text.rstrip().endswith("...")
                     and self.ACTION_START.search(rest)
                     and not self.DANGLING_END.search(rest)

@@ -39,6 +39,21 @@ def keep_out_of_pictures(widget):
         f(int(widget.winId()), 0x11)  # WDA_EXCLUDEFROMCAPTURE
 
 
+def doing(raw):
+    """A command of Claude in plain words, for the bubble. Empty: not worth a message."""
+    verb, _, rest = raw.partition(" ")
+    name = re.search(r'"([^"]*)"', rest)
+    name = name[1].split(",")[0].strip() if name else ""
+    name = name if len(name) <= 40 else name[:39] + "…"
+    if verb in {"tap", "choose", "pick", "set"} and name:
+        return f"→ {name}"
+    if verb == "open" and name:
+        return f"→ Opening {name.partition(':')[2] or name}"
+    if verb == "window" and name:
+        return f"→ {name}"
+    return {"type": "→ Typing", "scroll": "→ Scrolling", "click": "→ Click"}.get(verb, "")
+
+
 class Button(QtWidgets.QWidget):
     """Always on top, and it never takes the keyboard. No animation: a moving
     picture would look like a change on the screen."""
@@ -666,6 +681,9 @@ class App(QtWidgets.QWidget):
                 self.status.setText({"done": "✓ ", "error": "Error: ", "unverified": "Not sure that it worked: ", "timeout": "Took too long. ",
                                      "stopped by the user": "Stopped. "}[m[1]] + m[2])
                 self.bubble.say(self.status.text(), 12 if self.last_error else 7)
+            elif m := re.match(r"cmd \d+\.\d+  (.+)", said):
+                if text := doing(m[1]):
+                    self.bubble.say(text, 3)
             elif said.startswith("instant: "):
                 what, _, how = said[9:].partition("  ")
                 self.status.setText(f"That did not work at once, Claude tries it: {what}" if how.startswith("failed") else f"✓ {what}")
@@ -673,7 +691,7 @@ class App(QtWidgets.QWidget):
     def heard(self, what, text):
         self.hearing = what in ("hearing", "words")
         self.paint()
-        if what == "words" and not self.busy:
+        if what == "words":
             self.bubble.say(text, 3)
         elif what == "ignored":
             self.bubble.clear()

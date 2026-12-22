@@ -49,6 +49,14 @@ def test_a_success_text_with_trouble_beside_it_is_no_proof():
     assert not proof.message(seen(SAVE, good), seen(SAVE, good), SAVE)  # it stood there before
 
 
+def test_a_new_button_for_the_next_step_is_no_proof():
+    held = text("Thank you! Your place is held.")
+    assert not proof.message(seen(SAVE), seen(SAVE, held, Item("button", "Confirm place", 0, 300, 90, 30)), SAVE)
+    assert proof.message(seen(SAVE), seen(SAVE, held, Item("button", "Continue shopping", 0, 300, 90, 30)), SAVE)
+    confirm = Item("button", "Confirm place", 0, 300, 90, 30)
+    assert proof.message(seen(SAVE, confirm), seen(SAVE, confirm, held), SAVE)  # it stood there before
+
+
 def test_the_button_itself_can_say_it():
     add = Item("button", "Add to cart", 0, 100, 80, 30)
     assert proof.message(seen(add), seen(Item("button", "In cart", 0, 100, 60, 30)), add) == "In cart"

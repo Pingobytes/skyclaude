@@ -36,9 +36,9 @@ from .instant import harmless
 from .learned import IGNORE, Memory, shape
 from .linux.names import Item, Seen, same_name
 from .safety.gate import Verdict
-from . import everyday, proof
+from . import everyday, places, proof
 from .safety.known import Known, fingerprint
-from .safety.plain import CHOICES, DELICATE, HARMLESS, QUIET_ROLES, SYSTEM_WINDOWS, named, plain, under
+from .safety.plain import CHOICES, DELICATE, HARMLESS, QUIET_ROLES, SYSTEM_WINDOWS, named, plain, switched, under
 from .sky import NOT_FOR_ME, OWN, QUIET_S, Session, SkyBrain, notify, settle, tell, window_list
 from .types import Frame
 
@@ -65,6 +65,7 @@ Rules for live work:
 - "still talking" means that the sentence is not complete. Prepare the steps that are already certain.
 - done "..." ends the task. Use 8 words or fewer, only the result. When your steps finish the task, always end the same reply with settle and done: this computer compares the screen before and after. If it is not sure, you get one more look: write done again if it worked, or repair it.
 - A form: fill in everything and press its button in the same reply, then settle and done. Do not look at the form first: before the button is pressed, this computer checks that the fields, lists and boxes have your values. If not, it stops there and you look.
+- To bring a program to the front use window focus "NAME", never a click on its window: the click would press what is under it.
 - For check boxes and switches with a name always use set, not click. After choose, set and type, go on in the same reply.
 - Tabs: an empty tab ("the tab with nothing on it", "the blank one") is named "New Tab". "Left"/"right" of a tab means its neighbour in the tab row. To close a tab that is not the active one, tap its name first, check that it is active, then press ctrl+w. Never close a tab that shows content when the user asked for an empty one.
 - If the user says no, stop at once; if you closed something by mistake, press ctrl+shift+t to bring it back.
@@ -87,6 +88,9 @@ ADVERTS = re.compile(r"\b(?:newsletters?|marketing|adverts?|advertising|promotio
 MAX_IMAGES = 48
 ROTATE_IDLE_IMAGES = 32  # swap to the warm spare between tasks
 SPARE_IMAGES = 24  # start the spare now (about 165 MB)
+# Real requests of one session (30 looks each, 2026-12-22): Opus thought silently before 9 of 42 answers without this line and before
+# none with it (first word 0.88 s). Sonnet 5.6 thinks before nearly every answer with or without it (1.6 s).
+ANSWER_NOW = "Answer now, without thinking first: the first line of your reply is the first command."
 ACT_NOW_VERBS = {"show", "inspect", "say", "note", "watch", "expect", "whenever", "open", "scroll", "move", "settle"}
 HOLDS_BACK = re.compile(r"\b(?:don'?t|do not|never|not|stop|cancel|wait|unless|except|instead|before|actually|scratch)\b", re.I)
 STRIP = 3  # pictures in the film strip
@@ -104,6 +108,20 @@ class Words:
     done: list[str] = field(default_factory=list)  # instant steps that ran already
     hold: asyncio.Event | None = None  # the sentence is complete when this is set
     withdrawn: bool = False
+
+
+CURSOR_PX = 3  # so wide is a text cursor that blinks
+
+
+def same_picture(a: Frame, b: Frame) -> bool:
+    """Nothing on the screen changed, except perhaps a text cursor that blinks. Never True by guess: each real change counts."""
+    if a.jpeg == b.jpeg:
+        return True
+    if (a.width, a.height) != (b.width, b.height):
+        return False
+    x, y = (Image.open(BytesIO(f.jpeg)).convert("L") for f in (a, b))
+    box = ImageChops.difference(x, y).point(lambda v: 255 if v > 24 else 0).getbbox()
+    return box is None or box[2] - box[0] <= CURSOR_PX and box[3] - box[1] <= 40
 
 
 def film(frames: list[Frame], now: float) -> tuple[Frame, str] | None:
@@ -197,7 +215,7 @@ class LiveBrain(SkyBrain):
             elif self.interrupted.is_set() or self.killswitch.stopped or w.withdrawn:
                 error = "stopped"
             else:
-                verdict = await self.gate.finalize(cmd, await check)
+                verdict = await self._verdict(cmd, check)
                 if verdict.action == "deny":
                     error = verdict.reason
                 elif self.interrupted.is_set():
@@ -660,7 +678,9 @@ class LiveBrain(SkyBrain):
             self._start_spare()  # warm in background, never blocking this look
         return self.talk
 
-    async def _news(self, frame: Frame, ages: str, snap: tuple | None = None) -> str:
+    shown: tuple | None = None  # (conversation, picture): what Claude saw last
+
+    async def _news(self, frame: Frame, ages: str, snap: tuple | None = None, same: bool = False) -> str:
         lines = [f"time {self.clock.now():.1f} s"]
         for w in self.inbox:
             talking = w.hold is not None and not w.hold.is_set()
@@ -728,9 +748,11 @@ class LiveBrain(SkyBrain):
             self.feedback = []
         if ages:
             lines.append(f"Film strip: the screen {ages} ago.")
-        lines.append(f"Last picture: the screen now, {frame.width}x{frame.height} px.")
+        lines.append(f"The screen has not changed: the last picture that you got still shows it, {frame.width}x{frame.height} px." if same
+                     else f"Last picture: the screen now, {frame.width}x{frame.height} px.")
         if self.cfg.dry_run:
             lines.append("Dry run: commands are only noted, the screen does not react. Assume that they worked. End with done.")
+        lines.append(ANSWER_NOW)
         return "\n".join(lines)
 
     def _current_names(self) -> bool:
@@ -791,8 +813,10 @@ class LiveBrain(SkyBrain):
         self.judged = {}
         self.names_since = last[0] if (last := self.executor.last_action) is not None else float("-inf")
         zooms, self.extra_images = self.extra_images, []
-        pictures = ([strip[0]] if strip else []) + zooms + [frame]
-        text = await self._news(frame, strip[1] if strip else "", snap)
+        # You go on talking and the screen stands still: Claude has this picture already, also from an answer that was stopped.
+        same = not strip and not zooms and self.shown is not None and self.shown[0] is talk and await asyncio.to_thread(same_picture, self.shown[1], frame)
+        pictures = [] if same else ([strip[0]] if strip else []) + zooms + [frame]
+        text = await self._news(frame, strip[1] if strip else "", snap, same)
         if zooms:
             text += f"\nBefore the last picture: {len(zooms)} zoomed picture(s) from inspect. Never take coordinates from them."
         if self.state == "idle" and not self.inbox:
@@ -817,7 +841,7 @@ class LiveBrain(SkyBrain):
         number = len(self.looks) + 1
         if self.before != "watch" or words or not self.idle_looks:  # a new line in our terminal is a change on the screen, too
             self.print(f"look {number}: {'film + ' if strip else ''}{frame.width}x{frame.height}")
-        self._log("look", n=number, state=self.before, context=text, strip=bool(strip))
+        self._log("look", n=number, state=self.before, context=text, strip=bool(strip), same=same)
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space)
         queue: asyncio.Queue = asyncio.Queue()
@@ -912,6 +936,8 @@ class LiveBrain(SkyBrain):
                 queue.put_nowait((p, ActionTiming(number, count, p.raw, frame.t, self.sent_t, None, now, now), a))
 
         self._parsed, self._streaming = 0, True
+        if not same:
+            self.shown = talk, frame
         try:
             async for chunk in talk.say(text, pictures):
                 handle(parser.feed(chunk))
@@ -1404,6 +1430,7 @@ class LiveBrain(SkyBrain):
         if cmd.verb == "set":
             hits = [i for i in names.items if i.state in {"on", "off"} and same_name(i.name, cmd.args["text"])]
             return len(hits) == 1 and (hits[0].state == cmd.args["state"] or plain(hits[0], names.place)
+                                       or switched(hits[0].name, cmd.args["state"], self.task, names.place)
                                        or cmd.args["state"] == "off" and bool(ADVERTS.search(hits[0].name)) and not SYSTEM_WINDOWS.search(names.place))
         if cmd.verb == "tap":
             hits = [[i for i in names.items if same_name(i.name, t)] for t in cmd.args["texts"]]
@@ -1418,6 +1445,14 @@ class LiveBrain(SkyBrain):
     active = ""  # the window that had the keyboard at the last look
     before = "idle"  # state before the running look
 
+    def _goes_there(self, cmd, said: str) -> bool:
+        """A tap on the chat, tab or page that you just named only shows it: no need to wait for the rest of your sentence."""
+        names = self.names
+        if cmd.verb != "tap" or len(cmd.args.get("texts") or ()) != 1 or not self._current_names() or SYSTEM_WINDOWS.search(names.place):
+            return False
+        hits = [i for i in names.items if same_name(i.name, cmd.args["text"])]
+        return len(hits) == 1 and hits[0].role in {"button", "link", "page tab"} and places.is_place(hits[0].name, said)
+
     async def _may_run(self, cmd, frame: Frame, first: bool) -> str:
         """Empty, or the reason why this command must not run now."""
         w = self.current
@@ -1425,7 +1460,7 @@ class LiveBrain(SkyBrain):
             can_run_now = (
                 not w.withdrawn
                 and not HOLDS_BACK.search(w.text)
-                and (cmd.verb in ACT_NOW_VERBS or (cmd.verb == "window" and cmd.args.get("action") != "close"))
+                and (cmd.verb in ACT_NOW_VERBS or (cmd.verb == "window" and cmd.args.get("action") != "close") or self._goes_there(cmd, w.text))
             )
             if not can_run_now:
                 await w.hold.wait()  # wait for the end of the sentence before mutating clicks/keys
@@ -1456,9 +1491,9 @@ class LiveBrain(SkyBrain):
                 return self._skip
             await asyncio.sleep(0.05)
             waited += 0.05
-        if first and cmd.verb in {"click", "double", "drag", "choose"} and "x" in cmd.args \
-                and await asyncio.to_thread(self._changed_at, cmd.args["x"], cmd.args["y"], frame):
-            self._skip = f"the screen at {cmd.args['x']} {cmd.args['y']} changed after your picture; look again"
+        self._first = first
+        if why := await self._moved(cmd, frame):
+            self._skip = why
         elif first and cmd.verb in {"press", "type"} and self.active:
             # A pop-up took the focus while Claude was thinking: the keys would go there.
             try:
@@ -1467,6 +1502,48 @@ class LiveBrain(SkyBrain):
             except Exception as exc:
                 self._log("windows_error", error=str(exc)[:200])
         return self._skip
+
+    _first = False  # the running command is the first action of this reply
+
+    async def _moved(self, cmd, frame: Frame) -> str:
+        """Empty, or why this place is not the one that Claude saw."""
+        if "x" not in cmd.args or cmd.verb not in {"click", "double", "drag", "choose"} or self.cfg.dry_run:
+            return ""
+        if self._first and await asyncio.to_thread(self._changed_at, cmd.args["x"], cmd.args["y"], frame):
+            return f"the screen at {cmd.args['x']} {cmd.args['y']} changed after your picture; look again"
+        if cmd.verb in {"click", "double"} and await asyncio.to_thread(self._row_moved, cmd, frame):
+            return f"the rows moved after your picture: another row is at {cmd.args['x']} {cmd.args['y']} now; look again"
+        return ""
+
+    async def _too_late(self, cmd, frame: Frame) -> str:
+        if why := await self._moved(cmd, frame):
+            self._skip = why  # the rest of this reply is about the old screen, too
+        return why
+
+    def _row_moved(self, cmd, frame: Frame) -> bool:
+        """Many rows have the same button ("Call in"). A new row on top moves another name beside it, and the button looks the same."""
+        seen, raw, d = self.base or (getattr(self.names, "seen", None) if self._current_names() else None), self.video._raw, frame.display
+        if seen is None or raw is None or d is None or self.video.size != (frame.width, frame.height):
+            return False
+        item = under(list(seen.items), *Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
+        if item is None or not item.name or proof.steps(item) or sum(i.name == item.name for i in seen.items) < 2:
+            return False
+        middle, kx, ky = item.y + item.h / 2, frame.width / d.width_pt, frame.height / d.height_pt
+        if any(step is not None and step.y <= middle < step.y + step.h for _c, step, _ok, _v in self.did):
+            return False  # you changed this row yourself just now
+        then = now = None
+        for t in seen.texts:
+            if not (t.y <= middle < t.y + t.h and t.h < 4 * item.h) or t.text == item.name:
+                continue
+            box = (max(0, int((t.x - d.x) * kx)), max(0, int((t.y - d.y) * ky)), min(frame.width, int((t.x + t.w - d.x) * kx) + 1), min(frame.height, int((t.y + t.h - d.y) * ky) + 1))
+            if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+                continue
+            if then is None:
+                now = Image.frombuffer("RGB", self.video.size, raw[0], "raw", "RGB", 0, 1).convert("L")
+                then = Image.open(BytesIO(frame.jpeg)).convert("L")
+            if sum(ImageChops.difference(now.crop(box), then.crop(box)).histogram()[80:]) >= 10:  # other letters; a JPEG alone differs less
+                return True
+        return False
 
     def _changed_at(self, x: int, y: int, frame: Frame) -> bool:
         raw = self.video._raw

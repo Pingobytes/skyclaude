@@ -55,7 +55,7 @@ CONFIG_PATHS = [
 
 @dataclass
 class Config:
-    provider: str = "claude-code:sonnet"  # your Claude plan; Haiku answers sooner but makes many more wrong choices on the screen
+    provider: str = "claude-code:sonnet"  # your Claude plan; claude-opus-5-6 answers sooner and uses twice as much; Haiku makes many more wrong choices
     decider: str = "structured:claude-code:haiku"
     dry_run: bool = True
 

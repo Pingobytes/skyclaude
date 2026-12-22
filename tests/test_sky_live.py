@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from skyclaude import commands, sky
+from skyclaude import commands, sky, sky_live
 from skyclaude.brain import BrainConfig
 from skyclaude.capture.ring import FrameRing
 from skyclaude.clock import SessionClock
@@ -389,6 +389,17 @@ def test_the_user_named_the_button():
     assert not named("Archive", "archive it", "org.kde.polkit-kde-authentication-agent-1 x")
 
 
+def test_the_user_named_the_switch():
+    from skyclaude.safety.plain import switched
+
+    page, said = "google-chrome Preferences - Google Chrome", "Turn badges on and night pause off, then save the preferences."
+    assert switched("Badges", "on", said, page) and switched("Night pause", "off", said, page)
+    for name, state, request in [("Badges", "off", "turn badges on"), ("Firewall", "off", "turn the firewall off"), ("Location", "on", "turn location on"),
+                                 ("Badges", "on", "don't turn badges on"), ("Alerts", "on", said), ("Automatic updates", "off", "turn automatic updates off")]:
+        assert not switched(name, state, request, page), name
+    assert not switched("Badges", "on", said, "systemsettings Notifications")
+
+
 def test_done_does_not_end_waiting_expect_lines_at_once():
     brain = make(['done "missed call; told you"', 'watch "calls"', 'done "really over"', 'done "really over"'])
     brain.executor.reactor = SimpleNamespace(lines={"mother is calling": 1}, clear=lambda: None)
@@ -503,6 +514,18 @@ def test_speculate_ignores_punctuation_only_diff():
 
     assert Listener._same_words("minimize the video right now", "Minimize the video, right now?")
     assert not Listener._same_words("minimize the video", "close the video")
+    assert Listener._same_words("um can you go to the game type", "Can you just go to the game type, please?")
+    assert not Listener._same_words("don't open it", "open it") and not Listener._same_words("yeah", "okay")
+    assert not Listener._same_words("write thank you", "write thank you please")  # a text to write: each word counts
+
+
+def test_a_draft_while_you_talk_needs_words_that_stay():
+    from skyclaude.sky import Listener
+
+    ear = Listener(SimpleNamespace(lane=None), None)
+    assert not ear.agreed("can you put a music")  # heard once
+    assert not ear.agreed("can you put the music back on")  # it changed
+    assert ear.agreed("can you put the music back on and just lower")
 
 
 def test_show_command_supports_styles_colors_duration_and_clear():
@@ -631,3 +654,150 @@ def test_semantic_intent_routes_locally_without_false_positives():
     assert g.intent("close the Wikipedia tab") is None
     assert g.intent("don't mute the audio") is None
     assert g.intent("minimize Chrome") is None
+
+
+def test_an_unchanged_picture_is_not_sent_twice():
+    """You go on talking: Claude has the picture already, also from an answer that was stopped."""
+    brain = make(['watch "the rest"', 'watch "the rest"', 'done "ok"'])
+
+    async def during(b):
+        while b.state != "watch":
+            await asyncio.sleep(0.01)
+        b.hear(Words("the blue one"))
+        while len(b.talk.asked) < 2 or b.state != "watch":
+            await asyncio.sleep(0.01)
+        b.ring.push(Frame(jpeg=jpeg("#ffffff"), width=320, height=200, t=b.clock.now(), changed=True))
+        b.hear(Words("now"))
+
+    assert asyncio.run(run_job(brain, Words("open it"), during=during))[0] == "done"
+    asked = brain.talk.asked
+    assert brain.talk.pictures[0] == 1 and "Last picture: the screen now" in asked[0]
+    assert brain.talk.pictures[1] == 0 and "The screen has not changed" in asked[1]
+    assert brain.talk.pictures[2] >= 1 and "Last picture: the screen now" in asked[2]
+    assert all(a.endswith(sky_live.ANSWER_NOW) for a in asked)
+
+
+def test_a_new_conversation_gets_the_picture():
+    brain = make(['done "a"'])
+    brain.shown = object(), brain.ring.newest()  # from the conversation before
+    asyncio.run(run_job(brain, Words("hello there")))
+    assert brain.talk.pictures[0] == 1
+
+
+def test_same_picture_sees_small_changes_but_not_a_text_cursor():
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    def pic(*boxes):
+        img = Image.new("RGB", (640, 360), "#eeeeee")
+        for box in boxes:
+            ImageDraw.Draw(img).rectangle(box, fill="#202020")
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=85)
+        return Frame(jpeg=buf.getvalue(), width=640, height=360, t=0.0)
+
+    assert sky_live.same_picture(pic(), pic())
+    assert sky_live.same_picture(pic(), pic((100, 100, 100, 114)))  # the cursor blinks
+    assert not sky_live.same_picture(pic(), pic((100, 100, 108, 108)))  # a check mark
+    assert not sky_live.same_picture(pic(), pic((100, 100, 100, 104), (300, 100, 300, 104)))  # two places
+
+
+def test_go_to_the_named_chat_while_you_still_talk():
+    from skyclaude.commands import Command
+    from skyclaude.linux.names import Item
+
+    names = ["Lighthouse Model, No project", "Send feedback now", "Run night job", "Settings"]
+    brain = make([])
+    brain.active, brain.names_since = "w", float("-inf")
+    brain.names = SimpleNamespace(items=[Item("button", n, 0, 20 * i, 90, 18) for i, n in enumerate(names)], window="w", t=time.monotonic(), place="com.t3tools.T3Code")
+
+    def now(said, name):
+        return brain._goes_there(Command("tap", {"text": name, "texts": [name]}, f'tap "{name}"'), said)
+
+    assert now("on the lighthouse model one can you just tell", names[0])
+    assert not now("can you open the game", names[0])  # you did not name it
+    assert not now("send feedback now to them and", names[1]) and not now("run night job with", names[2]) and not now("open the settings and", names[3])
+    brain.names.place = "org.kde.konsole Lighthouse Model"
+    assert not now("on the lighthouse model one can you just tell", names[0])
+
+
+def test_no_click_beside_another_name_when_the_rows_moved():
+    from io import BytesIO
+
+    from PIL import ImageDraw
+
+    from skyclaude.linux.names import Item, Seen, Text
+    from skyclaude.types import DisplayGeometry
+
+    def screen(*names):
+        img = Image.new("RGB", (320, 200), "#ffffff")
+        for i, n in enumerate(names):
+            ImageDraw.Draw(img).text((10, 20 + 40 * i), n, fill="black")
+            ImageDraw.Draw(img).text((200, 20 + 40 * i), "Call in", fill="black")
+        return img
+
+    def click(brain, x, y):
+        return asyncio.run(brain._may_run(Command("click", {"x": x, "y": y, "button": "left"}, f"click {x} {y}"), frame, first=True))
+
+    names, buf = ["Vance", "Walsh", "Young"], BytesIO()
+    screen(*names).save(buf, "JPEG", quality=80)
+    frame = Frame(jpeg=buf.getvalue(), width=320, height=200, t=0.0, display=DisplayGeometry(1, 0, 0, 320, 200, 1.0))
+    brain = make([])
+    brain.base = Seen("w", time.monotonic(), tuple(Item("button", "Call in", 195, 16 + 40 * i, 60, 20) for i in range(3)),
+                      tuple(Text(n, 8, 18 + 40 * i, 60, 16) for i, n in enumerate(names)))
+    brain.video._raw = (screen(*names).tobytes(), 0.0)
+    assert click(brain, 210, 66) == ""
+    brain._skip = ""
+    brain.video._raw = (screen("Newman", *names[:2]).tobytes(), 0.0)  # a new row on top
+    assert "rows moved" in click(brain, 210, 66)
+    brain._skip, brain.did = "", [(None, brain.base.items[1], True, None)]
+    assert click(brain, 210, 66) == ""  # you changed this row yourself just now
+
+
+def test_the_place_is_checked_again_after_a_slow_safety_check():
+    """The list moved in the second that the safety check took."""
+    brain = make(["click 50 50", 'done "ok"'])
+    asked = []
+
+    async def risk(cmd, frame, context):
+        asked.append(cmd.raw)
+        brain.video.show("#ffffff")
+        return 0.0, 1.0, "test"
+
+    brain.gate.risk = risk
+    assert asyncio.run(run_job(brain, Words("open it")))[0] == "done"
+    assert asked and "click 50 50" not in brain.executor.ran
+    assert "changed after your picture" in brain.talk.asked[1]
+
+
+def test_a_stop_closes_a_question_that_nobody_answered():
+    """The question must not block the next request, and the old step must never run."""
+    brain = make(["click 50 50", 'done "new"'])
+    brain.gate.risky, closed = {"click 50 50"}, []
+
+    async def ask(cmd, verdict):
+        try:
+            await asyncio.sleep(30)
+            return True
+        except asyncio.CancelledError:
+            closed.append(cmd.raw)
+            raise
+
+    brain.gate.confirm = ask
+
+    async def scenario():
+        loop = asyncio.create_task(brain.live())
+        brain.hear(Words("delete it"))
+        await asyncio.sleep(0.5)
+        brain.stop_job()
+        began = time.monotonic()
+        job = brain.hear(Words("something else"))
+        result = await asyncio.wait_for(asyncio.shield(job), 5)
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+        return result, time.monotonic() - began
+
+    result, took = asyncio.run(scenario())
+    assert closed == ["click 50 50"] and "click 50 50" not in brain.executor.ran
+    assert result[0] == "done" and took < 1.5

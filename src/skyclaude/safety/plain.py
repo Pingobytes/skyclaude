@@ -50,6 +50,11 @@ def named(name: str, request: str, window: str) -> bool:
     return bool(own) and name.isascii() and not (GRAVE.search(name) or NEGATED.search(request) or SYSTEM_WINDOWS.search(window)) and own <= _words(request)
 
 
+def switched(name: str, state: str, request: str, window: str) -> bool:
+    """The user named this switch and said on or off: "turn badges on" and "Badges"."""
+    return named(name, request, window) and not DELICATE.search(name) and state in re.findall(r"[a-z]+", request.lower())
+
+
 def under(items: list, x: float, y: float):
     """The smallest named thing at this place of the desktop."""
     there = [i for i in items if i.x <= x < i.x + i.w and i.y <= y < i.y + i.h]

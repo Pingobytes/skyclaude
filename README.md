@@ -181,13 +181,17 @@ skyclaude bench           measure the speed on this computer (Linux)
 Optional, in `~/.config/skyclaude/config.toml`:
 
 ```toml
-provider = "claude-code:sonnet"            # or claude-code:opus, claude-code:haiku
+provider = "claude-code:sonnet"            # or claude-code:claude-opus-5-6, claude-code:haiku
 decider = "structured:claude-code:haiku"   # the safety check
 stt = "whisper:mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 wake_word = false                          # true: only sentences that start with "Claude"
 learn = true                               # remember finished requests
 first_step = true                          # click a button that clearly fits before Claude looks
 ```
+
+Opus is the fastest choice if your plan has room for it. Sonnet 5.6 thinks silently before almost every answer, and Claude Code cannot
+switch that off. With 30 real requests, the first word came after 0.9 s with Opus 5.6 and after 1.6 s with Sonnet 5.6. One look with
+Opus uses about twice as much of the plan.
 
 ## How it works
 

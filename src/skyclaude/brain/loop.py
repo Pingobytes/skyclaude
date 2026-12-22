@@ -262,7 +262,7 @@ class Brain:
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context))
-        verdict: Verdict = await self.gate.finalize(cmd, await assessment)
+        verdict = await self._verdict(cmd, assessment)
         timing.extra["verdict"] = verdict.action
         if verdict.risk is not None:
             timing.extra["risk"] = round(verdict.risk, 3)
@@ -272,6 +272,12 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             self.confirmed.append(f"{cmd.as_written} (denied: {verdict.reason})")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
+            self._finish_timing(timing)
+            return
+        if why := await self._too_late(cmd, frame):
+            timing.dispatched_t = self.clock.now()
+            self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
+            self.print(f"  skipped: {why}")
             self._finish_timing(timing)
             return
         res = await self.executor.execute(cmd, frame)
@@ -289,6 +295,27 @@ class Brain:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
         self._finish_timing(timing)
+
+    async def _verdict(self, cmd: Command, assessment: asyncio.Future) -> Verdict:
+        """The safety check, with the question to the user if one is needed. A stop
+        waits for neither: a question that nobody answered closes and means no."""
+        async def ask() -> Verdict:
+            return await self.gate.finalize(cmd, await assessment)
+
+        check = asyncio.ensure_future(ask())
+        try:
+            while not check.done() and not self.interrupted.is_set() and not self.killswitch.stopped:
+                await asyncio.wait({check}, timeout=0.05)  # the stop can come from another thread
+            if self.interrupted.is_set() or self.killswitch.stopped:
+                return Verdict("deny", "stopped")
+            return check.result()
+        finally:
+            check.cancel()
+            await asyncio.gather(check, return_exceptions=True)
+
+    async def _too_late(self, cmd: Command, frame: Frame) -> str:
+        """After the safety check: why the command must not run any more, or empty."""
+        return ""
 
     async def _point(self, cmd: Command, timing: ActionTiming, frame: Frame) -> None:
         """Hand one instruction to the pointer lane; gate and run each line it returns."""

@@ -7,10 +7,14 @@ from __future__ import annotations
 import re
 from difflib import SequenceMatcher
 
+from .safety.plain import DELICATE
+
 SURE, AHEAD, START = 0.78, 0.12, 2  # a good fit; so much better than the next name; the first word stands at the beginning of the name
 GO = re.compile(r"(?:(?:go|switch|jump|change|get|take me|bring me|move)(?: (?:back|over))? (?:to|into)|open|show(?: me)?|bring up|pull up)\s+(?P<what>.+)", re.I)
 VAGUE = re.compile(r"\b(?:(?-i:it)|this|that|these|those|them|here|there|first|second|third|last|next|previous|other|another|one|ones|new|left|right|top|bottom|"
                    r"above|below|every|all|everything|something|anything|sleep|work|bed|page \d+)\b", re.I)
+DOES = re.compile(r"(?:start|run|join|merge|call|reply|answer|play|record|close|stop|end|save|create|add|make|turn|enable|connect|copy|paste|cut|edit|rename|move|"
+                  r"load|import|export|print|attach|upload|download|like|follow|invite|mark|set|change|switch|use|try|apply|submit|retry|undo|redo|new)\b", re.I)
 EXTRA = {"the", "a", "an", "my", "to", "chat", "chats", "thread", "conversation", "tab", "page", "section", "project", "button", "please"}
 
 
@@ -48,6 +52,17 @@ def fit(said: list[str], name: list[str]) -> float:
     if first is None or first >= START:
         return 0.0
     return total / len(said)
+
+
+def is_place(name: str, said: str) -> bool:
+    """The name of a chat, page or file (at least two words of its own), and you said them. No name that sounds like an action."""
+    from .instant import LOOK_FIRST, harmless
+
+    head = [w for w in tokens(name.split(",")[0]) if len(w) > 2 and w not in EXTRA]
+    if len(head) < 2 or DOES.match(name) or not harmless([name]) or LOOK_FIRST.search(name) or DELICATE.search(name):
+        return False
+    words = tokens(said)
+    return sum(any(like(w, h) >= 0.85 for w in words) for h in head[:4]) >= 2
 
 
 def nearest(what: str, names: list[str]) -> str | None:
